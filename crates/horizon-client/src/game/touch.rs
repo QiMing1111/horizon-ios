@@ -694,7 +694,7 @@ impl Controls {
             self.hud = load_layouts(&defaults);
             self.virtual_mouse = std::fs::read_to_string(VIRTUAL_MOUSE_FILE)
                 .map(|t| t.trim() == "on")
-                .unwrap_or(false);
+                .unwrap_or(true);
         }
     }
 
