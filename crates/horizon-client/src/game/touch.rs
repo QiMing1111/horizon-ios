@@ -184,6 +184,8 @@ pub(super) struct Placed {
     pub aspect: f32,
     /// Shown and usable in screens (menus, inventories), not only in the world.
     pub menu: bool,
+    /// Its own name on the button (none: the action's default label).
+    pub label: Option<String>,
 }
 
 impl Placed {
@@ -258,6 +260,7 @@ fn parse_buttons(value: &serde_json::Value) -> Vec<Placed> {
                         size: n("size")?.clamp(0.02, 0.4),
                         aspect: b.get("aspect").and_then(serde_json::Value::as_f64).map_or(1.0, |v| (v as f32).clamp(0.15, 8.0)),
                         menu: b.get("menu").and_then(serde_json::Value::as_bool).unwrap_or(false),
+                        label: b.get("label").and_then(serde_json::Value::as_str).map(|s| s.chars().take(32).collect()),
                     })
                 })
                 .collect()
@@ -320,6 +323,7 @@ fn save_layouts(file: &HudFile) {
         Some(l) => serde_json::json!({
             "buttons": l.buttons.iter().map(|b| serde_json::json!({
                 "id": b.id, "x": b.x, "y": b.y, "size": b.size, "aspect": b.aspect, "menu": b.menu,
+                "label": b.label,
             })).collect::<Vec<_>>(),
             "stick": l.stick,
             "esc": l.esc,
@@ -349,11 +353,11 @@ pub(super) enum ChatKey {
 }
 
 /// A button: its rectangle in window pixels, what it does and what it shows.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(super) struct Pad {
     pub rect: [f32; 4],
     pub key: Key,
-    pub label: &'static str,
+    pub label: String,
     /// The action's name (`ACTIONS`).
     pub id: &'static str,
     /// Shown and usable in screens as well as in the world.
@@ -413,7 +417,7 @@ impl Layout {
         let key = |x: f32, y: f32, s: f32, key: Key, label: &'static str| Pad {
             rect: [x, y, s, s],
             key,
-            label,
+            label: label.to_owned(),
             id: ACTIONS
                 .iter()
                 .find(|a| a.key == key)
@@ -486,7 +490,7 @@ impl Layout {
                     Some(Pad {
                         rect: p.rect(size),
                         key: a.key,
-                        label: a.label,
+                        label: p.label.clone().unwrap_or_else(|| a.label.to_owned()),
                         id: a.id,
                         menu: p.menu,
                     })
@@ -522,6 +526,8 @@ impl Layout {
                 size: k.rect[3] / short,
                 aspect: k.rect[2] / k.rect[3].max(1.0),
                 menu: k.menu,
+                label: (k.label.as_str() != find_action(&k.id).map_or("", |a| a.label))
+                    .then(|| k.label.clone()),
             })
             .collect()
     }
@@ -1326,7 +1332,11 @@ impl Game<'_> {
         };
         plate(batch, layout.esc_rect(fsize), esc_fill, "Esc");
         for (i, b) in layout.buttons.iter().enumerate() {
-            let label = find_action(&b.id).map_or("?", |a| a.label);
+            let label = b
+                .label
+                .as_deref()
+                .or_else(|| find_action(&b.id).map(|a| a.label))
+                .unwrap_or("?");
             let fill = if editor.selected == Some(Sel::Button(i)) {
                 selected
             } else {
@@ -1465,8 +1475,8 @@ impl Game<'_> {
                 batch.fill(atlas, x - 1.0, y - 1.0, w + 2.0, h + 2.0, edge);
                 let colour = if self.touch.key_held(i) { down } else { idle };
                 batch.fill(atlas, x, y, w, h, colour);
-                let tw = HudBatch::text_width(atlas, key.label);
-                batch.text(atlas, key.label, x + (w - tw) / 2.0, y + (h - 8.0) / 2.0, ink, true);
+                let tw = HudBatch::text_width(atlas, &key.label);
+                batch.text(atlas, &key.label, x + (w - tw) / 2.0, y + (h - 8.0) / 2.0, ink, true);
             }
             if world && let Some((base, knob)) = self.touch.stick() {
                 let r = layout.stick_radius / s;
@@ -1490,22 +1500,55 @@ impl Game<'_> {
         self.draw_touch_pointer(batch);
     }
 
-    /// The virtual mouse's arrow, over everything else.
+    /// The virtual mouse's arrow, over everything else: a pixel-art pointer with an outline.
     fn draw_touch_pointer(&self, batch: &mut HudBatch) {
         if !self.touch.virtual_mouse || !self.touch.pointer_set {
             return;
         }
+        const ARROW: [&str; 19] = [
+            "o...........",
+            "oo..........",
+            "o#o.........",
+            "o##o........",
+            "o###o.......",
+            "o####o......",
+            "o#####o.....",
+            "o######o....",
+            "o#######o...",
+            "o########o..",
+            "o#########o.",
+            "o##########o",
+            "o#####oooooo",
+            "o##o##o.....",
+            "o#o.o##o....",
+            "oo...o##o...",
+            "o.....o##o..",
+            ".......o##o.",
+            "........oo..",
+        ];
         let s = batch.scale;
         let x = self.touch.pointer[0] as f32 / s;
         let y = self.touch.pointer[1] as f32 / s;
         let atlas = &self.gui.atlas;
         let edge = rgba(0, 0, 0, 235);
-        let ink = rgba(255, 255, 255, 245);
-        batch.fill(atlas, x - 1.0, y - 1.0, 10.0, 16.0, edge);
-        batch.fill(atlas, x, y, 2.0, 13.0, ink);
-        batch.fill(atlas, x, y, 8.0, 2.0, ink);
-        batch.fill(atlas, x, y + 2.0, 6.0, 2.0, ink);
-        batch.fill(atlas, x, y + 4.0, 4.0, 2.0, ink);
+        let ink = rgba(255, 255, 255, 250);
+        for (row, line) in ARROW.iter().enumerate() {
+            for (col, ch) in line.bytes().enumerate() {
+                let colour = match ch {
+                    b'o' => edge,
+                    b'#' => ink,
+                    _ => continue,
+                };
+                batch.fill(
+                    atlas,
+                    x + col as f32,
+                    y + row as f32,
+                    1.02,
+                    1.02,
+                    colour,
+                );
+            }
+        }
     }
 }
 
