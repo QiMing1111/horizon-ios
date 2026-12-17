@@ -245,6 +245,8 @@ impl Editor {
                     x: 0.5,
                     y: 0.5,
                     size: NEW_SIZE,
+                    aspect: 1.0,
+                    menu: false,
                 });
                 self.selected = Some(Sel::Button(buttons.len() - 1));
                 self.picking = false;
@@ -364,6 +366,8 @@ mod tests {
             x,
             y,
             size: 0.15,
+            aspect: 1.0,
+            menu: false,
         }
     }
     fn layout(buttons: Vec<Placed>) -> HudLayout {

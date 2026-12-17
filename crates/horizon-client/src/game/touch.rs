@@ -38,6 +38,16 @@ pub(super) enum Key {
     /// Keyboard keys (`horizon-ctl key`'s names), held in order while the finger stays: F1, F3,
     /// or a debug combination such as F3 then G.
     Keys(&'static [&'static str]),
+    /// A mouse button held while the finger stays (MouseHandler).
+    Mouse(MouseButton),
+    /// A wheel notch, sent when the finger goes down.
+    Wheel(f32),
+    /// Turns the virtual mouse (a visible pointer moved by a finger) on or off.
+    VirtualMouse,
+    /// Hides the buttons; the button that does it stays to bring them back.
+    HideControls,
+    /// Shows or puts away the system keyboard.
+    Keyboard,
 }
 
 /// One action a touch button can have.
@@ -122,6 +132,39 @@ pub(super) const ACTIONS: &[Action] = &[
     action("key_y", "Y", "Key Y (mods)", Key::Keys(&["y"])),
     action("key_z", "Z", "Key Z (mods)", Key::Keys(&["z"])),
     action("key_tab", "Tab", "Key Tab (mods)", Key::Keys(&["tab"])),
+    // The key-mouse preset (touch_preset.json): movement and the missing keyboard keys.
+    action("key_w", "W", "Key W", Key::Keys(&["w"])),
+    action("key_a", "A", "Key A", Key::Keys(&["a"])),
+    action("key_s", "S", "Key S", Key::Keys(&["s"])),
+    action("key_d", "D", "Key D", Key::Keys(&["d"])),
+    action("key_f", "F", "Key F (mods)", Key::Keys(&["f"])),
+    action("key_t", "T", "Key T (chat)", Key::Keys(&["t"])),
+    action("key_0", "0", "Key 0", Key::Keys(&["0"])),
+    action("key_space", "Space", "Key Space", Key::Keys(&["space"])),
+    action("key_shift", "Shift", "Key Shift", Key::Keys(&["shift"])),
+    action("key_esc", "Esc", "Key Escape", Key::Keys(&["escape"])),
+    action("f4", "F4", "F4", Key::Keys(&["key.keyboard.f4"])),
+    action("f5", "F5", "F5", Key::Keys(&["key.keyboard.f5"])),
+    action("f6", "F6", "F6", Key::Keys(&["key.keyboard.f6"])),
+    action("f7", "F7", "F7", Key::Keys(&["key.keyboard.f7"])),
+    action("f8", "F8", "F8", Key::Keys(&["key.keyboard.f8"])),
+    action("f9", "F9", "F9", Key::Keys(&["key.keyboard.f9"])),
+    action("f10", "F10", "F10", Key::Keys(&["key.keyboard.f10"])),
+    action("f11", "F11", "F11", Key::Keys(&["key.keyboard.f11"])),
+    action("f12", "F12", "F12", Key::Keys(&["key.keyboard.f12"])),
+    action("keypad_6", "Num6", "Keypad 6", Key::Keys(&["key.keyboard.keypad.6"])),
+    action("keypad_7", "Num7", "Keypad 7", Key::Keys(&["key.keyboard.keypad.7"])),
+    action("keypad_8", "Num8", "Keypad 8", Key::Keys(&["key.keyboard.keypad.8"])),
+    action("keypad_9", "Num9", "Keypad 9", Key::Keys(&["key.keyboard.keypad.9"])),
+    action("keypad_decimal", "Num.", "Keypad decimal", Key::Keys(&["key.keyboard.keypad.decimal"])),
+    action("mouse_left", "LMB", "Left click", Key::Mouse(MouseButton::Left)),
+    action("mouse_right", "RMB", "Right click", Key::Mouse(MouseButton::Right)),
+    action("mouse_middle", "MMB", "Middle click", Key::Mouse(MouseButton::Middle)),
+    action("scroll_up", "Wheel+", "Scroll up", Key::Wheel(1.0)),
+    action("scroll_down", "Wheel-", "Scroll down", Key::Wheel(-1.0)),
+    action("virtual_mouse", "Mouse", "Virtual mouse on/off", Key::VirtualMouse),
+    action("hide_controls", "GUI", "Hide/show controls", Key::HideControls),
+    action("soft_keyboard", "KB", "System keyboard", Key::Keyboard),
 ];
 
 /// The action named `id`.
@@ -137,13 +180,18 @@ pub(super) struct Placed {
     pub x: f32,
     pub y: f32,
     pub size: f32,
+    /// Width against height (1 is a square).
+    pub aspect: f32,
+    /// Shown and usable in screens (menus, inventories), not only in the world.
+    pub menu: bool,
 }
 
 impl Placed {
     /// Its rectangle in window pixels.
     pub(super) fn rect(&self, [w, h]: [f32; 2]) -> [f32; 4] {
-        let s = self.size * w.min(h);
-        [self.x * w - s / 2.0, self.y * h - s / 2.0, s, s]
+        let height = self.size * w.min(h);
+        let width = height * self.aspect;
+        [self.x * w - width / 2.0, self.y * h - height / 2.0, width, height]
     }
 }
 
@@ -192,6 +240,7 @@ impl HudFile {
 
 /// The file the layouts are kept in, in the game folder.
 const LAYOUT_FILE: &str = "touch-controls.json";
+const VIRTUAL_MOUSE_FILE: &str = "virtual-mouse.txt";
 
 fn parse_buttons(value: &serde_json::Value) -> Vec<Placed> {
     value
@@ -206,7 +255,9 @@ fn parse_buttons(value: &serde_json::Value) -> Vec<Placed> {
                         id: id.to_owned(),
                         x: n("x")?.clamp(0.0, 1.0),
                         y: n("y")?.clamp(0.0, 1.0),
-                        size: n("size")?.clamp(0.04, 0.4),
+                        size: n("size")?.clamp(0.02, 0.4),
+                        aspect: b.get("aspect").and_then(serde_json::Value::as_f64).map_or(1.0, |v| (v as f32).clamp(0.15, 8.0)),
+                        menu: b.get("menu").and_then(serde_json::Value::as_bool).unwrap_or(false),
                     })
                 })
                 .collect()
@@ -233,7 +284,7 @@ fn parse_layout(value: &serde_json::Value, defaults: &HudLayout) -> Option<HudLa
         esc: numbers(&value["esc"]).unwrap_or(defaults.esc),
         esc_scale: value["esc_scale"]
             .as_f64()
-            .map_or(defaults.esc_scale, |v| (v as f32).clamp(0.5, 2.5)),
+            .map_or(defaults.esc_scale, |v| (v as f32).clamp(0.0, 2.5)),
         // Edit HUD no longer sets it (its Fainter and Bolder took the screen): full, whatever an
         // earlier build saved.
         opacity: defaults.opacity,
@@ -242,11 +293,13 @@ fn parse_layout(value: &serde_json::Value, defaults: &HudLayout) -> Option<HudLa
 
 /// The file, read against the default layout (for what it leaves out). The first Edit HUD kept
 /// one layout of buttons only: it is the first layout.
+const PRESET_LAYOUT: &str = include_str!("touch_preset.json");
+
 fn load_layouts(defaults: &HudLayout) -> HudFile {
-    let Some(value) = std::fs::read_to_string(LAYOUT_FILE)
+    let text = std::fs::read_to_string(LAYOUT_FILE)
         .ok()
-        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
-    else {
+        .unwrap_or_else(|| PRESET_LAYOUT.to_owned());
+    let Some(value) = serde_json::from_str::<serde_json::Value>(&text).ok() else {
         return HudFile::default();
     };
     if let Some(list) = value["layouts"].as_array() {
@@ -266,7 +319,7 @@ fn save_layouts(file: &HudFile) {
         None => serde_json::Value::Null,
         Some(l) => serde_json::json!({
             "buttons": l.buttons.iter().map(|b| serde_json::json!({
-                "id": b.id, "x": b.x, "y": b.y, "size": b.size,
+                "id": b.id, "x": b.x, "y": b.y, "size": b.size, "aspect": b.aspect, "menu": b.menu,
             })).collect::<Vec<_>>(),
             "stick": l.stick,
             "esc": l.esc,
@@ -303,6 +356,8 @@ pub(super) struct Pad {
     pub label: &'static str,
     /// The action's name (`ACTIONS`).
     pub id: &'static str,
+    /// Shown and usable in screens as well as in the world.
+    pub menu: bool,
 }
 
 /// Where everything sits for a window of `size` pixels whose GUI is drawn at `gui_scale`.
@@ -322,6 +377,8 @@ pub(super) struct Layout {
     pub opacity: f32,
     /// Over the chat screen, top right.
     pub chat_keys: Vec<(ChatKey, &'static str, [f32; 4])>,
+    /// The window's pixels, for the virtual mouse's pointer.
+    pub size: [f32; 2],
 }
 
 impl Layout {
@@ -361,6 +418,7 @@ impl Layout {
                 .iter()
                 .find(|a| a.key == key)
                 .map_or("", |a| a.id),
+            menu: false,
         };
         let keys = vec![
             key(col(0.0), row(0.0), u, Key::Pad(Button::South), "Jump"),
@@ -405,6 +463,7 @@ impl Layout {
             escape: [w / 2.0 - u * 0.4, esc_y, u * 0.8, u * 0.5],
             opacity: 1.0,
             chat_keys,
+            size,
         }
     }
     /// The layout with the player's own (Edit HUD) in place of the defaults.
@@ -429,6 +488,7 @@ impl Layout {
                         key: a.key,
                         label: a.label,
                         id: a.id,
+                        menu: p.menu,
                     })
                 })
                 .collect();
@@ -459,7 +519,9 @@ impl Layout {
                 id: k.id.to_owned(),
                 x: (k.rect[0] + k.rect[2] / 2.0) / w,
                 y: (k.rect[1] + k.rect[3] / 2.0) / h,
-                size: k.rect[2] / short,
+                size: k.rect[3] / short,
+                aspect: k.rect[2] / k.rect[3].max(1.0),
+                menu: k.menu,
             })
             .collect()
     }
@@ -488,6 +550,8 @@ pub(super) enum Out {
     Escape,
     /// Keyboard keys go down (in order) or up (in reverse).
     Keys(&'static [&'static str], bool),
+    /// Shows or puts away the system keyboard.
+    Keyboard,
 }
 
 impl Out {
@@ -513,7 +577,7 @@ impl Out {
                 delta: MouseScrollDelta::LineDelta(0.0, lines),
                 phase: TouchPhase::Moved,
             },
-            Out::Look(..) | Out::Escape | Out::Keys(..) => return None,
+            Out::Look(..) | Out::Escape | Out::Keys(..) | Out::Keyboard => return None,
         })
     }
 }
@@ -564,6 +628,8 @@ enum Role {
     Drag,
     /// A second finger in a screen: a right click when it lifts.
     Second,
+    /// The virtual mouse's pointer being moved (screen with virtual mouse on).
+    Pointer,
     Stick,
     Look,
     Key(usize),
@@ -604,6 +670,13 @@ pub(super) struct Controls {
     loaded: bool,
     /// Edit HUD, while it is open.
     editor: Option<super::touch_editor::Editor>,
+    /// The virtual mouse: a visible pointer moved by dragging, clicks at the pointer.
+    virtual_mouse: bool,
+    /// The virtual pointer, in window pixels.
+    pointer: [f64; 2],
+    pointer_set: bool,
+    /// All controls hidden but the one that hid them.
+    controls_hidden: bool,
 }
 
 impl Controls {
@@ -619,6 +692,9 @@ impl Controls {
             self.loaded = true;
             let defaults = layout_for(size).hud([size[0] as f32, size[1] as f32]);
             self.hud = load_layouts(&defaults);
+            self.virtual_mouse = std::fs::read_to_string(VIRTUAL_MOUSE_FILE)
+                .map(|t| t.trim() == "on")
+                .unwrap_or(false);
         }
     }
 
@@ -657,14 +733,80 @@ impl Controls {
             match f.role {
                 Role::Drag => out.push(Out::Mouse(MouseButton::Left, false)),
                 Role::Key(i) => {
-                    if let Some(Key::Keys(keys)) = layout.keys.get(i).map(|k| k.key) {
-                        out.push(Out::Keys(keys, false));
+                    if let Some(key) = layout.keys.get(i).map(|k| k.key) {
+                        match key {
+                            Key::Keys(keys) => out.push(Out::Keys(keys, false)),
+                            Key::Mouse(button) => out.push(Out::Mouse(button, false)),
+                            _ => {}
+                        }
                     }
                 }
                 _ => {}
             }
         }
         self.held = PadState::default();
+    }
+
+    /// One touch event. `world` is whether the game holds the pointer (the player is in the
+    /// world with no screen open).
+    /// The button at `at` that may be pressed now.
+    fn key_at_visible(&self, at: [f32; 2], layout: &Layout, world: bool) -> Option<usize> {
+        let i = layout.key_at(at)?;
+        let key = layout.keys.get(i)?.key;
+        if self.controls_hidden && !matches!(key, Key::HideControls) {
+            return None;
+        }
+        if !world && !layout.keys[i].menu {
+            return None;
+        }
+        Some(i)
+    }
+
+    /// Moves the virtual pointer by this much, kept on the screen.
+    fn pointer_to(&mut self, dx: f64, dy: f64, size: [f32; 2]) {
+        let [w, h] = [f64::from(size[0]), f64::from(size[1])];
+        self.pointer[0] = (self.pointer[0] + dx).clamp(0.0, w.max(0.0));
+        self.pointer[1] = (self.pointer[1] + dy).clamp(0.0, h.max(0.0));
+    }
+
+    /// Where a mouse button sent by a button acts: the virtual pointer (or the finger when the
+    /// virtual mouse is off), in a screen; none in the world, where the mouse is grabbed.
+    fn click_cursor(&self, world: bool, at: [f64; 2], out: &mut Vec<Out>) {
+        if !world {
+            out.push(Out::Cursor(if self.virtual_mouse { self.pointer } else { at }));
+        }
+    }
+
+    fn press_key(
+        &mut self,
+        i: usize,
+        world: bool,
+        at: [f64; 2],
+        layout: &Layout,
+        out: &mut Vec<Out>,
+    ) {
+        match layout.keys[i].key {
+            Key::Keys(keys) => out.push(Out::Keys(keys, true)),
+            Key::Pad(button) => self.pulse.set(button, true),
+            Key::Trigger(t) => self.pulse.triggers[t] = 1.0,
+            Key::Mouse(button) => {
+                self.click_cursor(world, at, out);
+                out.push(Out::Mouse(button, true));
+            }
+            Key::Wheel(lines) => {
+                self.click_cursor(world, at, out);
+                out.push(Out::Wheel(lines));
+            }
+            Key::VirtualMouse => {
+                self.virtual_mouse = !self.virtual_mouse;
+                let _ = std::fs::write(
+                    VIRTUAL_MOUSE_FILE,
+                    if self.virtual_mouse { "on\n" } else { "off\n" },
+                );
+            }
+            Key::HideControls => self.controls_hidden = !self.controls_hidden,
+            Key::Keyboard => out.push(Out::Keyboard),
+        }
     }
 
     /// One touch event. `world` is whether the game holds the pointer (the player is in the
@@ -680,6 +822,10 @@ impl Controls {
     ) -> Vec<Out> {
         let mut out = Vec::new();
         self.used = true;
+        if !self.pointer_set {
+            self.pointer = [f64::from(layout.size[0]) / 2.0, f64::from(layout.size[1]) / 2.0];
+            self.pointer_set = true;
+        }
         if world != self.world {
             self.release(layout, &mut out);
             self.world = world;
@@ -691,11 +837,16 @@ impl Controls {
                 if let Some(i) = known {
                     self.lift(i, at, false, layout, &mut out);
                 }
-                let role = if inside(layout.escape, [at[0] as f32, at[1] as f32]) {
+                let p = [at[0] as f32, at[1] as f32];
+                let role = if !self.controls_hidden && inside(layout.escape, p) {
                     out.push(Out::Escape);
                     Role::Escape
+                } else if let Some(i) = self.key_at_visible(p, layout, world) {
+                    Role::Key(i)
                 } else if world {
                     self.world_role(at, layout)
+                } else if self.virtual_mouse {
+                    Role::Pointer
                 } else if self.fingers.is_empty() {
                     out.push(Out::Cursor(at));
                     Role::Pending
@@ -710,10 +861,7 @@ impl Controls {
                     began: now,
                 });
                 if let Role::Key(i) = role {
-                    match layout.keys[i].key {
-                        Key::Keys(keys) => out.push(Out::Keys(keys, true)),
-                        key => self.press(key),
-                    }
+                    self.press_key(i, world, at, layout, &mut out);
                 }
             }
             (TouchPhase::Moved, Some(i)) => self.moved(i, at, now, layout, &mut out),
@@ -727,22 +875,11 @@ impl Controls {
 
     fn world_role(&self, at: [f64; 2], layout: &Layout) -> Role {
         let p = [at[0] as f32, at[1] as f32];
-        if let Some(i) = layout.key_at(p) {
-            return Role::Key(i);
-        }
         let stick_free = !self.fingers.iter().any(|f| f.role == Role::Stick);
-        if stick_free && inside(layout.stick_zone, p) {
+        if !self.controls_hidden && stick_free && inside(layout.stick_zone, p) {
             return Role::Stick;
         }
         Role::Look
-    }
-
-    fn press(&mut self, key: Key) {
-        match key {
-            Key::Pad(button) => self.pulse.set(button, true),
-            Key::Trigger(i) => self.pulse.triggers[i] = 1.0,
-            Key::Keys(_) => {}
-        }
     }
 
     fn moved(&mut self, i: usize, at: [f64; 2], now: Instant, layout: &Layout, out: &mut Vec<Out>) {
@@ -765,11 +902,23 @@ impl Controls {
                     out.push(Out::Wheel(ty as f32 / layout.line));
                 }
             }
+            Role::Pointer => {
+                self.pointer_to(dx, dy, layout.size);
+                out.push(Out::Cursor(self.pointer));
+            }
             Role::Scroll => out.push(Out::Wheel(dy as f32 / layout.line)),
             Role::Drag => out.push(Out::Cursor(at)),
             Role::Look | Role::Key(_) => {
                 if dx != 0.0 || dy != 0.0 {
-                    out.push(Out::Look(dx * LOOK_SCALE, dy * LOOK_SCALE));
+                    if self.virtual_mouse {
+                        self.pointer_to(dx, dy, layout.size);
+                        if !self.world {
+                            out.push(Out::Cursor(self.pointer));
+                        }
+                    }
+                    if self.world || !self.virtual_mouse {
+                        out.push(Out::Look(dx * LOOK_SCALE, dy * LOOK_SCALE));
+                    }
                 }
             }
             Role::Stick | Role::Second | Role::Escape => {}
@@ -784,6 +933,14 @@ impl Controls {
                 out.push(Out::Mouse(MouseButton::Left, true));
                 out.push(Out::Mouse(MouseButton::Left, false));
             }
+            Role::Pointer if ended => {
+                let moved = (at[0] - f.start[0]).hypot(at[1] - f.start[1]);
+                if moved <= f64::from(layout.slop) {
+                    out.push(Out::Cursor(self.pointer));
+                    out.push(Out::Mouse(MouseButton::Left, true));
+                    out.push(Out::Mouse(MouseButton::Left, false));
+                }
+            }
             Role::Drag => {
                 out.push(Out::Cursor(at));
                 out.push(Out::Mouse(MouseButton::Left, false));
@@ -797,9 +954,23 @@ impl Controls {
                     out.push(Out::Mouse(MouseButton::Right, false));
                 }
             }
+            Role::Look if ended && self.virtual_mouse => {
+                let moved = (at[0] - f.start[0]).hypot(at[1] - f.start[1]);
+                if moved <= f64::from(layout.slop) {
+                    out.push(Out::Mouse(MouseButton::Left, true));
+                    out.push(Out::Mouse(MouseButton::Left, false));
+                }
+            }
             Role::Key(i) => {
-                if let Some(Key::Keys(keys)) = layout.keys.get(i).map(|k| k.key) {
-                    out.push(Out::Keys(keys, false));
+                if let Some(key) = layout.keys.get(i).map(|k| k.key) {
+                    match key {
+                        Key::Keys(keys) => out.push(Out::Keys(keys, false)),
+                        Key::Mouse(button) => {
+                            self.click_cursor(self.world, at, out);
+                            out.push(Out::Mouse(button, false));
+                        }
+                        _ => {}
+                    }
                 }
             }
             _ => {}
@@ -814,7 +985,7 @@ impl Controls {
                 Role::Key(i) => match layout.keys.get(i).map(|k| k.key) {
                     Some(Key::Pad(button)) => held.set(button, true),
                     Some(Key::Trigger(t)) => held.triggers[t] = 1.0,
-                    Some(Key::Keys(_)) | None => {}
+                    _ => {}
                 },
                 Role::Stick => {
                     let r = f64::from(layout.stick_radius);
@@ -1042,6 +1213,10 @@ impl Game<'_> {
                 }
                 // The control socket's own key path: F3 combinations, F2's screenshot and the
                 // rest behave as on a keyboard.
+                (Out::Keyboard, None) => {
+                    self.touch.keyboard_hidden = !self.touch.keyboard_hidden;
+                    self.sync_ime();
+                }
                 (Out::Keys(keys, down), None) => {
                     let names: Vec<&str> = if down {
                         keys.to_vec()
@@ -1244,7 +1419,7 @@ impl Game<'_> {
         let down = rgba(255, 255, 255, fade(96).max(40));
         let edge = rgba(0, 0, 0, fade(70));
         let ink = rgba(255, 255, 255, fade(200).max(60));
-        {
+        if layout.escape[2] > 0.5 && layout.escape[3] > 0.5 {
             let [x, y, w, h] = layout.escape.map(|v| v / s);
             batch.fill(atlas, x - 1.0, y - 1.0, w + 2.0, h + 2.0, edge);
             let plate = if self.touch.escape_held() {
@@ -1273,35 +1448,64 @@ impl Game<'_> {
                 batch.text(atlas, label, x + (w - tw) / 2.0, y + (h - 8.0) / 2.0, white, true);
             }
         }
-        if !self.touch_world() || self.ui.hide_gui {
+        let world = self.touch_world();
+        if !(world && self.ui.hide_gui) {
+            for (i, key) in layout.keys.iter().enumerate() {
+                let visible = if self.touch.controls_hidden {
+                    matches!(key.key, Key::HideControls)
+                } else if world {
+                    true
+                } else {
+                    key.menu
+                };
+                if !visible {
+                    continue;
+                }
+                let [x, y, w, h] = key.rect.map(|v| v / s);
+                batch.fill(atlas, x - 1.0, y - 1.0, w + 2.0, h + 2.0, edge);
+                let colour = if self.touch.key_held(i) { down } else { idle };
+                batch.fill(atlas, x, y, w, h, colour);
+                let tw = HudBatch::text_width(atlas, key.label);
+                batch.text(atlas, key.label, x + (w - tw) / 2.0, y + (h - 8.0) / 2.0, ink, true);
+            }
+            if world && let Some((base, knob)) = self.touch.stick() {
+                let r = layout.stick_radius / s;
+                let [bx, by] = base.map(|v| v as f32 / s);
+                batch.fill(atlas, bx - r - 1.0, by - r - 1.0, r * 2.0 + 2.0, r * 2.0 + 2.0, edge);
+                batch.fill(atlas, bx - r, by - r, r * 2.0, r * 2.0, idle);
+                let (dx, dy) = (knob[0] as f32 / s - bx, knob[1] as f32 / s - by);
+                let length = dx.hypot(dy).max(0.001);
+                let reach = length.min(r) / length;
+                let k = r * 0.45;
+                batch.fill(
+                    atlas,
+                    bx + dx * reach - k,
+                    by + dy * reach - k,
+                    k * 2.0,
+                    k * 2.0,
+                    down,
+                );
+            }
+        }
+        self.draw_touch_pointer(batch);
+    }
+
+    /// The virtual mouse's arrow, over everything else.
+    fn draw_touch_pointer(&self, batch: &mut HudBatch) {
+        if !self.touch.virtual_mouse || !self.touch.pointer_set {
             return;
         }
-        for (i, key) in layout.keys.iter().enumerate() {
-            let [x, y, w, h] = key.rect.map(|v| v / s);
-            batch.fill(atlas, x - 1.0, y - 1.0, w + 2.0, h + 2.0, edge);
-            let colour = if self.touch.key_held(i) { down } else { idle };
-            batch.fill(atlas, x, y, w, h, colour);
-            let tw = HudBatch::text_width(atlas, key.label);
-            batch.text(atlas, key.label, x + (w - tw) / 2.0, y + (h - 8.0) / 2.0, ink, true);
-        }
-        if let Some((base, knob)) = self.touch.stick() {
-            let r = layout.stick_radius / s;
-            let [bx, by] = base.map(|v| v as f32 / s);
-            batch.fill(atlas, bx - r - 1.0, by - r - 1.0, r * 2.0 + 2.0, r * 2.0 + 2.0, edge);
-            batch.fill(atlas, bx - r, by - r, r * 2.0, r * 2.0, idle);
-            let (dx, dy) = (knob[0] as f32 / s - bx, knob[1] as f32 / s - by);
-            let length = dx.hypot(dy).max(0.001);
-            let reach = length.min(r) / length;
-            let k = r * 0.45;
-            batch.fill(
-                atlas,
-                bx + dx * reach - k,
-                by + dy * reach - k,
-                k * 2.0,
-                k * 2.0,
-                down,
-            );
-        }
+        let s = batch.scale;
+        let x = self.touch.pointer[0] as f32 / s;
+        let y = self.touch.pointer[1] as f32 / s;
+        let atlas = &self.gui.atlas;
+        let edge = rgba(0, 0, 0, 235);
+        let ink = rgba(255, 255, 255, 245);
+        batch.fill(atlas, x - 1.0, y - 1.0, 10.0, 16.0, edge);
+        batch.fill(atlas, x, y, 2.0, 13.0, ink);
+        batch.fill(atlas, x, y, 8.0, 2.0, ink);
+        batch.fill(atlas, x, y + 2.0, 6.0, 2.0, ink);
+        batch.fill(atlas, x, y + 4.0, 4.0, 2.0, ink);
     }
 }
 
