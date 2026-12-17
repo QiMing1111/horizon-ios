@@ -1518,7 +1518,8 @@ impl Game<'_> {
         self.draw_touch_pointer(batch);
     }
 
-    /// The virtual mouse's arrow, over everything else: a pixel-art pointer with an outline.
+    /// The virtual mouse's arrow, over everything else: the standard computer pointer
+    /// (black outline, white fill), traced from the user's reference image.
     fn draw_touch_pointer(&mut self, batch: &mut HudBatch) {
         let Some(size) = self.touch_size() else {
             return;
@@ -1535,40 +1536,50 @@ impl Game<'_> {
         if !self.touch.virtual_mouse {
             return;
         }
-        const ARROW: [&str; 19] = [
-            "o...........",
-            "oo..........",
-            "o#o.........",
-            "o##o........",
-            "o###o.......",
-            "o####o......",
-            "o#####o.....",
-            "o######o....",
-            "o#######o...",
-            "o########o..",
-            "o#########o.",
-            "o##########o",
-            "o#####oooooo",
-            "o##o##o.....",
-            "o#o.o##o....",
-            "oo...o##o...",
-            "o.....o##o..",
-            ".......o##o.",
-            "........oo..",
+        const ARROW: [&str; 24] = [
+            "###              ",
+            "####s            ",
+            "#oog#            ",
+            "#ooog#s          ",
+            "#oooog#          ",
+            "#oogoog#         ",
+            "#o###oog#s       ",
+            "#o####oog#s      ",
+            "#o#####oog#s     ",
+            "#o######oog#s    ",
+            "#o#######ooo#s   ",
+            "#o########oog#s  ",
+            "#o#########oog#s ",
+            "#o##########ooo#s",
+            "#o#########gooog#",
+            "#o#######goooooo#",
+            "#o##oog##ooo#####",
+            "#oooooo##ooo####s",
+            "#ooooooo##oo#    ",
+            "#oog#goog#oo##   ",
+            "#og#s#gooooo##   ",
+            "#g#   #gooog##   ",
+            "s#s   ##gog##    ",
+            "      s#####     ",
         ];
-        // About half the size a GUI pixel would give: a normal desktop pointer, not a slab.
-        const PIXEL: f32 = 0.32;
+        const PIXEL: f32 = 0.27;
         let s = batch.scale;
         let x = self.touch.pointer[0] as f32 / s;
         let y = self.touch.pointer[1] as f32 / s;
         let atlas = &self.gui.atlas;
-        let edge = rgba(0, 0, 0, 235);
-        let ink = rgba(255, 255, 255, 250);
+        let outline = rgba(45, 45, 45, 235);
+        let white = rgba(255, 255, 255, 250);
+        let gray = rgba(120, 120, 120, 230);
+        let dark_soft = rgba(40, 40, 40, 110);
+        let light_soft = rgba(255, 255, 255, 90);
         for (row, line) in ARROW.iter().enumerate() {
             for (col, ch) in line.bytes().enumerate() {
                 let colour = match ch {
-                    b'o' => edge,
-                    b'#' => ink,
+                    b'o' => outline,
+                    b'#' => white,
+                    b'g' => gray,
+                    b'.' => dark_soft,
+                    b's' => light_soft,
                     _ => continue,
                 };
                 batch.fill(
