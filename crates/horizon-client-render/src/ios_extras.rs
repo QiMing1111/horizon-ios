@@ -10,6 +10,7 @@ static LOADED: Once = Once::new();
 static SAFE_AREA: AtomicBool = AtomicBool::new(false);
 static OPACITY: AtomicU32 = AtomicU32::new(100);
 static LOOK_SPEED: AtomicU32 = AtomicU32::new(100);
+static MOUSE_SPEED: AtomicU32 = AtomicU32::new(100);
 static KEEP_AWAKE: AtomicBool = AtomicBool::new(false);
 
 /// The page's settings, in its order.
@@ -22,14 +23,23 @@ pub enum Item {
     Opacity,
     /// How far a finger turns the view.
     LookSpeed,
+    /// How far the virtual mouse moves and turns the view, against the default.
+    MouseSpeed,
     /// The screen doesn't dim or lock while the game runs.
     KeepAwake,
 }
 
-pub const ITEMS: [Item; 4] = [Item::SafeArea, Item::Opacity, Item::LookSpeed, Item::KeepAwake];
+pub const ITEMS: [Item; 5] = [
+    Item::SafeArea,
+    Item::Opacity,
+    Item::LookSpeed,
+    Item::MouseSpeed,
+    Item::KeepAwake,
+];
 
 const OPACITIES: [u32; 5] = [100, 75, 50, 35, 20];
 const LOOK_SPEEDS: [u32; 7] = [50, 75, 100, 125, 150, 200, 300];
+const MOUSE_SPEEDS: [u32; 8] = [25, 50, 75, 100, 125, 150, 200, 300];
 
 fn load() {
     LOADED.call_once(|| {
@@ -53,6 +63,11 @@ fn load() {
                         LOOK_SPEED.store(v, Relaxed);
                     }
                 }
+                "mouseSpeed" => {
+                    if let Some(v) = number().filter(|v| MOUSE_SPEEDS.contains(v)) {
+                        MOUSE_SPEED.store(v, Relaxed);
+                    }
+                }
                 "keepScreenOn" => KEEP_AWAKE.store(value == "true", Relaxed),
                 _ => {}
             }
@@ -62,10 +77,11 @@ fn load() {
 
 fn save() {
     let text = format!(
-        "safeArea:{}\nbuttonOpacity:{}\nlookSpeed:{}\nkeepScreenOn:{}\n",
+        "safeArea:{}\nbuttonOpacity:{}\nlookSpeed:{}\nmouseSpeed:{}\nkeepScreenOn:{}\n",
         SAFE_AREA.load(Relaxed),
         OPACITY.load(Relaxed),
         LOOK_SPEED.load(Relaxed),
+        MOUSE_SPEED.load(Relaxed),
         KEEP_AWAKE.load(Relaxed),
     );
     if let Err(e) = std::fs::write(FILE, text) {
@@ -91,6 +107,12 @@ pub fn look_speed() -> f32 {
     LOOK_SPEED.load(Relaxed) as f32 / 100.0
 }
 
+/// How far the virtual mouse moves and turns the view, against the default.
+pub fn mouse_speed() -> f32 {
+    load();
+    MOUSE_SPEED.load(Relaxed) as f32 / 100.0
+}
+
 /// Whether the screen stays on while the game runs.
 pub fn keep_awake() -> bool {
     load();
@@ -108,6 +130,7 @@ pub fn label(item: Item) -> String {
         Item::SafeArea => format!("Safe Area: {}", on_off(SAFE_AREA.load(Relaxed))),
         Item::Opacity => format!("Button Opacity: {}%", OPACITY.load(Relaxed)),
         Item::LookSpeed => format!("Touch Look Speed: {}%", LOOK_SPEED.load(Relaxed)),
+        Item::MouseSpeed => format!("Mouse Sensitivity: {}%", MOUSE_SPEED.load(Relaxed)),
         Item::KeepAwake => format!("Keep Screen On: {}", on_off(KEEP_AWAKE.load(Relaxed))),
     }
 }
@@ -118,6 +141,7 @@ pub fn help(item: Item) -> &'static str {
         Item::SafeArea => "Keeps the HUD and menus clear of the Dynamic Island and home bar.",
         Item::Opacity => "How see-through the touch buttons are.",
         Item::LookSpeed => "How far a finger turns the view.",
+        Item::MouseSpeed => "How far the virtual mouse moves and turns the view.",
         Item::KeepAwake => "The screen doesn't dim or lock while Horizon is open.",
     }
 }
@@ -138,6 +162,9 @@ pub fn cycle(item: Item, back: bool) {
         Item::Opacity => OPACITY.store(next(&OPACITIES, OPACITY.load(Relaxed), back), Relaxed),
         Item::LookSpeed => {
             LOOK_SPEED.store(next(&LOOK_SPEEDS, LOOK_SPEED.load(Relaxed), back), Relaxed)
+        }
+        Item::MouseSpeed => {
+            MOUSE_SPEED.store(next(&MOUSE_SPEEDS, MOUSE_SPEED.load(Relaxed), back), Relaxed)
         }
         Item::KeepAwake => {
             KEEP_AWAKE.fetch_xor(true, Relaxed);

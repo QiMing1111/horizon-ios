@@ -771,8 +771,9 @@ impl Controls {
     /// Moves the virtual pointer by this much, kept on the screen.
     fn pointer_to(&mut self, dx: f64, dy: f64, size: [f32; 2]) {
         let [w, h] = [f64::from(size[0]), f64::from(size[1])];
-        self.pointer[0] = (self.pointer[0] + dx).clamp(0.0, w.max(0.0));
-        self.pointer[1] = (self.pointer[1] + dy).clamp(0.0, h.max(0.0));
+        let speed = f64::from(horizon_client::ios_extras::mouse_speed());
+        self.pointer[0] = (self.pointer[0] + dx * speed).clamp(0.0, w.max(0.0));
+        self.pointer[1] = (self.pointer[1] + dy * speed).clamp(0.0, h.max(0.0));
     }
 
     /// Where a mouse button sent by a button acts: the virtual pointer (or the finger when the
@@ -923,7 +924,12 @@ impl Controls {
                         }
                     }
                     if self.world || !self.virtual_mouse {
-                        out.push(Out::Look(dx * LOOK_SCALE, dy * LOOK_SCALE));
+                        let speed = if self.virtual_mouse {
+                            f64::from(horizon_client::ios_extras::mouse_speed())
+                        } else {
+                            1.0
+                        };
+                        out.push(Out::Look(dx * LOOK_SCALE * speed, dy * LOOK_SCALE * speed));
                     }
                 }
             }
