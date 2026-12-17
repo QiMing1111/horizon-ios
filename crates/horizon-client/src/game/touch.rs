@@ -1532,6 +1532,8 @@ impl Game<'_> {
             ".......o##o.",
             "........oo..",
         ];
+        // About half the size a GUI pixel would give: a normal desktop pointer, not a slab.
+        const PIXEL: f32 = 0.32;
         let s = batch.scale;
         let x = self.touch.pointer[0] as f32 / s;
         let y = self.touch.pointer[1] as f32 / s;
@@ -1547,10 +1549,10 @@ impl Game<'_> {
                 };
                 batch.fill(
                     atlas,
-                    x + col as f32,
-                    y + row as f32,
-                    1.02,
-                    1.02,
+                    x + col as f32 * PIXEL,
+                    y + row as f32 * PIXEL,
+                    PIXEL * 1.04,
+                    PIXEL * 1.04,
                     colour,
                 );
             }
