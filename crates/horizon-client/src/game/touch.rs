@@ -681,6 +681,8 @@ pub(super) struct Controls {
     /// The virtual pointer, in window pixels.
     pointer: [f64; 2],
     pointer_set: bool,
+    /// The pointer was last drawn in the world (it hides there and comes back centred).
+    pointer_world: bool,
     /// All controls hidden but the one that hid them.
     controls_hidden: bool,
 }
@@ -774,6 +776,12 @@ impl Controls {
         let speed = f64::from(horizon_client::ios_extras::mouse_speed());
         self.pointer[0] = (self.pointer[0] + dx * speed).clamp(0.0, w.max(0.0));
         self.pointer[1] = (self.pointer[1] + dy * speed).clamp(0.0, h.max(0.0));
+    }
+
+    /// Puts the pointer back in the middle of the screen.
+    fn center_pointer(&mut self, size: [f32; 2]) {
+        self.pointer = [f64::from(size[0]) / 2.0, f64::from(size[1]) / 2.0];
+        self.pointer_set = true;
     }
 
     /// Where a mouse button sent by a button acts: the virtual pointer (or the finger when the
@@ -964,13 +972,6 @@ impl Controls {
                     out.push(Out::Cursor(first.last));
                     out.push(Out::Mouse(MouseButton::Right, true));
                     out.push(Out::Mouse(MouseButton::Right, false));
-                }
-            }
-            Role::Look if ended && self.virtual_mouse => {
-                let moved = (at[0] - f.start[0]).hypot(at[1] - f.start[1]);
-                if moved <= f64::from(layout.slop) {
-                    out.push(Out::Mouse(MouseButton::Left, true));
-                    out.push(Out::Mouse(MouseButton::Left, false));
                 }
             }
             Role::Key(i) => {
@@ -1482,7 +1483,18 @@ impl Game<'_> {
                 let colour = if self.touch.key_held(i) { down } else { idle };
                 batch.fill(atlas, x, y, w, h, colour);
                 let tw = HudBatch::text_width(atlas, &key.label);
-                batch.text(atlas, &key.label, x + (w - tw) / 2.0, y + (h - 8.0) / 2.0, ink, true);
+                let fit = ((w - 3.0) / tw.max(1.0)).min(1.0);
+                if fit >= 1.0 {
+                    batch.text(atlas, &key.label, x + (w - tw) / 2.0, y + (h - 8.0) / 2.0, ink, true);
+                } else {
+                    // Longer names shrink to stay inside their own button.
+                    let (lx, ly) = (x + (w - tw * fit) / 2.0, y + (h - 8.0 * fit) / 2.0);
+                    let start = batch.vertices.len();
+                    batch.text(atlas, &key.label, 0.0, 0.0, ink, true);
+                    for v in &mut batch.vertices[start..] {
+                        v.pos = [lx + v.pos[0] * fit, ly + v.pos[1] * fit];
+                    }
+                }
             }
             if world && let Some((base, knob)) = self.touch.stick() {
                 let r = layout.stick_radius / s;
@@ -1507,8 +1519,20 @@ impl Game<'_> {
     }
 
     /// The virtual mouse's arrow, over everything else: a pixel-art pointer with an outline.
-    fn draw_touch_pointer(&self, batch: &mut HudBatch) {
-        if !self.touch.virtual_mouse || !self.touch.pointer_set {
+    fn draw_touch_pointer(&mut self, batch: &mut HudBatch) {
+        let Some(size) = self.touch_size() else {
+            return;
+        };
+        let size = [size[0] as f32, size[1] as f32];
+        if self.touch_world() {
+            self.touch.pointer_world = true;
+            return;
+        }
+        if self.touch.pointer_world || !self.touch.pointer_set {
+            self.touch.center_pointer(size);
+            self.touch.pointer_world = false;
+        }
+        if !self.touch.virtual_mouse {
             return;
         }
         const ARROW: [&str; 19] = [
