@@ -64,7 +64,7 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/mixins
-          key: horizon-mixins-e8cd0aa38cffef49cb2e088ef716baa107148c02-${{ runner.os }}
+          key: horizon-mixins-e8cd0aa38cffef49cb2e088ef716baa107148c02-${{ runner.os }}-${{ runner.arch }}
       - name: horizon-mixins
         run: |
           set -euo pipefail
