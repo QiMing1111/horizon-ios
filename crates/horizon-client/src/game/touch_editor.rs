@@ -578,10 +578,31 @@ impl Editor {
     }
 
     fn tool(&mut self, tool: Tool, defaults: &HudLayout) -> Option<(Vec<HudLayout>, usize)> {
+        match tool {
+            Tool::Done => return Some((self.layouts.clone(), self.active)),
+            Tool::Layout => {
+                self.close_inspector(true);
+                self.active = (self.active + 1) % self.layouts.len().max(1);
+                self.selected = None;
+                self.slider = None;
+                return None;
+            }
+            Tool::Reset => {
+                self.close_inspector(true);
+                *self.current_mut() = defaults.clone();
+                self.selected = None;
+                self.slider = None;
+                return None;
+            }
+            Tool::Add => {
+                self.picking = true;
+                return None;
+            }
+            _ => {}
+        }
         let selected = self.selected;
         let layout = self.current_mut();
         match tool {
-            Tool::Add => self.picking = true,
             Tool::Remove => {
                 if let Some(Sel::Button(i)) = selected {
                     layout.buttons.remove(i);
@@ -613,19 +634,7 @@ impl Editor {
                     None => {}
                 }
             }
-            Tool::Layout => {
-                self.close_inspector(true);
-                self.active = (self.active + 1) % self.layouts.len().max(1);
-                self.selected = None;
-                self.slider = None;
-            }
-            Tool::Reset => {
-                self.close_inspector(true);
-                *layout = defaults.clone();
-                self.selected = None;
-                self.slider = None;
-            }
-            Tool::Done => return Some((self.layouts.clone(), self.active)),
+            _ => {}
         }
         None
     }
