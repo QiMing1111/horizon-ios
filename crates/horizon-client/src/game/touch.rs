@@ -303,13 +303,13 @@ fn parse_layout(value: &serde_json::Value, defaults: &HudLayout) -> Option<HudLa
 
 /// The file, read against the default layout (for what it leaves out). The first Edit HUD kept
 /// one layout of buttons only: it is the first layout.
-const PRESET_LAYOUT: &str = include_str!("touch_preset.json");
-
 fn load_layouts(defaults: &HudLayout) -> HudFile {
-    let text = std::fs::read_to_string(LAYOUT_FILE)
+    // Fresh installs and new layouts use Horizon's own default layout. A player's saved layout
+    // (including one imported from the old key-mouse preset) lives in touch-controls.json.
+    let Some(value) = std::fs::read_to_string(LAYOUT_FILE)
         .ok()
-        .unwrap_or_else(|| PRESET_LAYOUT.to_owned());
-    let Some(value) = serde_json::from_str::<serde_json::Value>(&text).ok() else {
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+    else {
         return HudFile::default();
     };
     if let Some(list) = value["layouts"].as_array() {
@@ -1740,33 +1740,29 @@ impl Game<'_> {
         if !self.touch.virtual_mouse {
             return;
         }
-        const ARROW: [&str; 24] = [
-            "###              ",
-            "####s            ",
-            "#oog#            ",
-            "#ooog#s          ",
-            "#oooog#          ",
-            "#oogoog#         ",
-            "#o###oog#s       ",
-            "#o####oog#s      ",
-            "#o#####oog#s     ",
-            "#o######oog#s    ",
-            "#o#######ooo#s   ",
-            "#o########oog#s  ",
-            "#o#########oog#s ",
-            "#o##########ooo#s",
-            "#o#########gooog#",
-            "#o#######goooooo#",
-            "#o##oog##ooo#####",
-            "#oooooo##ooo####s",
-            "#ooooooo##oo#    ",
-            "#oog#goog#oo##   ",
-            "#og#s#gooooo##   ",
-            "#g#   #gooog##   ",
-            "s#s   ##gog##    ",
-            "      s#####     ",
+        const ARROW: [&str; 20] = [
+            "o...........",
+            "oo..........",
+            "o#o.........",
+            "o##o........",
+            "o###o.......",
+            "o####o......",
+            "o#####o.....",
+            "o######o....",
+            "o#######o...",
+            "o########o..",
+            "o#########o.",
+            "o##########o",
+            "o#####oooooo",
+            "o##o##o.....",
+            "o#o.o##o....",
+            "oo...o##o...",
+            "o.....o##o..",
+            ".......o##o.",
+            "........o##o",
+            ".........oo.",
         ];
-        const PIXEL: f32 = 0.27;
+        const PIXEL: f32 = 0.24;
         let s = batch.scale;
         let x = self.touch.pointer[0] as f32 / s;
         let y = self.touch.pointer[1] as f32 / s;

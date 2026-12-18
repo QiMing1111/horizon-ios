@@ -265,6 +265,10 @@ pub enum Alert {
 #[derive(Clone, Debug)]
 pub enum Mode {
     Main,
+    /// Ferrite Studio's launcher home, shown before the classic Minecraft menu.
+    Launcher,
+    /// The launcher's help page (the `?` button).
+    LauncherHelp,
     Select {
         worlds: Vec<WorldEntry>,
         selected: Option<usize>,
@@ -756,7 +760,11 @@ impl Title {
             (seed as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ ((seed as u64) >> 7),
             (today.month(), today.day()),
         );
-        let mode = Mode::Main;
+        let mode = if cfg!(target_os = "ios") {
+            Mode::Launcher
+        } else {
+            Mode::Main
+        };
         let now = std::time::Instant::now();
         Self {
             mode,
@@ -1714,6 +1722,21 @@ impl Title {
             trailing: None,
         };
         match &self.mode {
+            Mode::Launcher => {
+                let cx = (w / 2.0).floor();
+                let y = (h / 3.2).floor();
+                vec![
+                    b(cx - 110.0, y, 220.0, "Enter Minecraft", true, 60),
+                    b(cx - 110.0, y + 26.0, 106.0, "Touch Studio", true, 61),
+                    b(cx + 4.0, y + 26.0, 106.0, "Options...", true, 62),
+                    b(cx - 110.0, y + 52.0, 106.0, "Extra Settings", true, 63),
+                    b(cx + 4.0, y + 52.0, 106.0, "Help (?)", true, 64),
+                ]
+            }
+            Mode::LauncherHelp => {
+                let cx = (w / 2.0).floor();
+                vec![b(cx - 100.0, (h / 3.0).floor() + 150.0, 200.0, "Back", true, 1)]
+            }
             Mode::Main => {
                 let cx = (w / 2.0).floor();
                 let y = (h / 4.0).floor() + 48.0;
@@ -1756,7 +1779,7 @@ impl Title {
                         98.0,
                         // iOS apps don't quit themselves: the place is Edit HUD's (touch_editor.rs).
                         &if cfg!(target_os = "ios") {
-                            "Edit HUD".to_string()
+                            "Launcher".to_string()
                         } else {
                             lang::get_or("menu.quit", "Quit Game").to_string()
                         },
@@ -1764,17 +1787,6 @@ impl Title {
                         2,
                     ),
                 ];
-                // iOS: the port's own settings, right under Options and Edit HUD.
-                if cfg!(target_os = "ios") {
-                    buttons.push(b(
-                        cx - 100.0,
-                        y + 120.0,
-                        200.0,
-                        "Extra Settings (Horizon-iOS)",
-                        true,
-                        9,
-                    ));
-                }
                 // CommonButtons' icon buttons; Horizon's Join a Friend (an
                 // invite code) sits behind vanilla's Friends button.
                 for (i, (key, plain, id, icon)) in [
@@ -2472,6 +2484,43 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
             crate::widgets::begin_screen(|| info);
         }
         match &self.mode {
+            Mode::Launcher => {
+                batch.fill(atlas, 0.0, 0.0, w, h, rgba(18, 20, 25, 248));
+                let title = "FERRITE STUDIO";
+                let tw = HudBatch::text_width(atlas, title);
+                batch.text(atlas, title, w / 2.0 - tw / 2.0, 28.0, rgba(240, 138, 60, 255), true);
+                let line = format!("Minecraft Java {}  ·  Rust Engine", horizon_core::VANILLA_VERSION);
+                let lw = HudBatch::text_width(atlas, &line);
+                batch.text(atlas, &line, w / 2.0 - lw / 2.0, 44.0, rgba(230, 232, 238, 235), true);
+                let account = "Account: Offline";
+                let aw = HudBatch::text_width(atlas, account);
+                batch.text(atlas, account, w / 2.0 - aw / 2.0, 60.0, rgba(180, 184, 194, 230), true);
+                let y = (h / 3.2) - 26.0;
+                let labels = [
+                    "Version: Minecraft Java 26.3 (default profile)",
+                    "Touch Studio: custom controls     Mods / Logs: coming next",
+                ];
+                for (i, text) in labels.iter().enumerate() {
+                    let tw = HudBatch::text_width(atlas, text);
+                    batch.text(atlas, text, w / 2.0 - tw / 2.0, y + i as f32 * 12.0, rgba(170, 174, 184, 220), true);
+                }
+            }
+            Mode::LauncherHelp => {
+                batch.fill(atlas, 0.0, 0.0, w, h, rgba(18, 20, 25, 248));
+                let title = "Ferrite Studio Help";
+                let tw = HudBatch::text_width(atlas, title);
+                batch.text(atlas, title, w / 2.0 - tw / 2.0, h / 3.0, rgba(240, 138, 60, 255), true);
+                let lines = [
+                    "Enter Minecraft: opens the classic Java main menu.",
+                    "Touch Studio: customise on-screen keys, opacity, names and layouts.",
+                    "Options / Extra Settings: game and iOS port settings.",
+                    "Launcher: return here from the classic menu (bottom-right button).",
+                ];
+                for (i, text) in lines.iter().enumerate() {
+                    let tw = HudBatch::text_width(atlas, text);
+                    batch.text(atlas, text, w / 2.0 - tw / 2.0, h / 3.0 + 24.0 + i as f32 * 14.0, rgba(235, 235, 240, 235), true);
+                }
+            }
             Mode::Main => {
                 draw_logo(atlas, batch, w);
                 if !hide_splash && let Some(splash) = self.splash.as_deref() {
@@ -3430,12 +3479,32 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
     }
     fn click_action(&mut self, x: f32, y: f32, (w, h): (f32, f32), hit: Option<u8>) -> Action {
         match (&mut self.mode, hit) {
+            (Mode::Launcher, Some(60)) => {
+                self.focused_button = None;
+                self.mode = Mode::Main;
+                Action::None
+            }
+            (Mode::Launcher, Some(61)) => Action::Quit,
+            (Mode::Launcher, Some(62)) => Action::Options,
+            (Mode::Launcher, Some(63)) => Action::IosExtras,
+            (Mode::Launcher, Some(64)) => {
+                self.mode = Mode::LauncherHelp;
+                Action::None
+            }
+            (Mode::LauncherHelp, Some(1)) => {
+                self.mode = Mode::Launcher;
+                Action::None
+            }
             (Mode::Main, Some(1)) => {
                 // The title button is no longer part of the world-select screen.
                 // Clear it so Enter can activate the selected world after a
                 // mouse click opened Select World.
                 self.focused_button = None;
                 self.enter_singleplayer();
+                Action::None
+            }
+            (Mode::Main, Some(2)) if cfg!(target_os = "ios") => {
+                self.mode = Mode::Launcher;
                 Action::None
             }
             (Mode::Main, Some(2)) => Action::Quit,
