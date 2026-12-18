@@ -1530,7 +1530,8 @@ impl Game<'_> {
                 .or_else(|| find_action(&b.id).map(|a| a.label))
                 .unwrap_or("?");
             let title = format!("Edit: {label}");
-            batch.text(atlas, &title, hx + 6.0, hy + (hh - 8.0) / 2.0, white, true);
+            let title_x = (pg.close[0] + pg.close[2]) / s + 6.0;
+            batch.text(atlas, &title, title_x, hy + (hh - 8.0) / 2.0, white, true);
             plate(batch, pg.close, rgba(125, 50, 50, 240), "X");
             plate(batch, pg.confirm, rgba(50, 130, 70, 240), "OK");
             let name = format!("Name: {label}");
@@ -1632,10 +1633,11 @@ impl Game<'_> {
         let atlas = &self.gui.atlas;
         let opacity = layout.opacity * horizon_client::ios_extras::opacity();
         let fade = |a: u8| (f32::from(a) * opacity).round() as u8;
-        let idle = rgba(255, 255, 255, fade(34));
-        let down = rgba(255, 255, 255, fade(96).max(40));
-        let edge = rgba(0, 0, 0, fade(70));
-        let ink = rgba(255, 255, 255, fade(200).max(60));
+        // Full strength at 100%: the opacity controls below only scale these down.
+        let idle = rgba(42, 45, 52, fade(245));
+        let down = rgba(86, 102, 126, fade(250));
+        let edge = rgba(0, 0, 0, fade(235));
+        let ink = rgba(255, 255, 255, fade(250));
         if layout.escape[2] > 0.5 && layout.escape[3] > 0.5 {
             let [x, y, w, h] = layout.escape.map(|v| v / s);
             batch.fill(atlas, x - 1.0, y - 1.0, w + 2.0, h + 2.0, edge);

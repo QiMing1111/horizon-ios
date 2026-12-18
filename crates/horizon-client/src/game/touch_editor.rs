@@ -78,7 +78,7 @@ pub(super) fn panel(size: [f32; 2], pos: Option<[f32; 2]>) -> PanelGeom {
     let header_h = u * 0.44;
     let name_h = u * 0.40;
     let slider_h = u * 0.14;
-    let slider_row = u * 0.46;
+    let slider_row = u * 0.62;
     let vis_h = u * 0.42;
     let bw = (size[0] * 0.36).min(u * 5.2).max(u * 3.4);
     let h = pad + header_h + gap + name_h + gap + slider_row + gap + vis_h + pad;
@@ -90,7 +90,7 @@ pub(super) fn panel(size: [f32; 2], pos: Option<[f32; 2]>) -> PanelGeom {
     let confirm = [x + bw - pad * 0.5 - button, y + (header_h - button) / 2.0, button, button];
     let ny = y + pad + header_h + gap;
     let name = [x + pad, ny, bw - pad * 2.0, name_h];
-    let sy = ny + name_h + gap + (slider_row - slider_h) / 2.0;
+    let sy = ny + name_h + gap + (slider_row - slider_h) * 0.68;
     let slider = [x + pad, sy, bw - pad * 2.0, slider_h];
     let vy = ny + name_h + gap + slider_row + gap;
     let each = (bw - pad * 2.0 - gap * 2.0) / 3.0;
