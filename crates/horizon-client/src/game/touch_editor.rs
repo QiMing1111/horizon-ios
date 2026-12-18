@@ -32,44 +32,90 @@ pub(super) const TOOLS: [(Tool, &str); 7] = [
     (Tool::Done, "Done"),
 ];
 
-/// A property button under the toolbar, shown while a button is selected.
+/// A visibility preset for the selected button (Amethyst's Always / In game / In menu).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Prop {
-    Rename,
+pub(super) enum Vis {
+    Always,
     InGame,
     InMenu,
 }
 
-/// The property panel's pieces for a screen, in window pixels.
-pub(super) struct PanelGeom {
-    pub rect: [f32; 4],
-    /// The opacity track.
-    pub slider: [f32; 4],
-    pub buttons: [(Prop, [f32; 4]); 3],
+/// A context action shown for the selected button.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Ctx {
+    Edit,
+    Copy,
+    Delete,
 }
 
-/// Where the property panel sits: right under the tools, while a button is selected.
-pub(super) fn panel(size: [f32; 2]) -> PanelGeom {
+/// The floating property inspector's pieces, in window pixels.
+pub(super) struct PanelGeom {
+    pub rect: [f32; 4],
+    pub header: [f32; 4],
+    pub close: [f32; 4],
+    pub confirm: [f32; 4],
+    pub name: [f32; 4],
+    pub slider: [f32; 4],
+    pub vis: [(Vis, [f32; 4]); 3],
+}
+
+/// The inspector's home: to the right and a little below the toolbar if the player hasn't
+/// moved it yet; clamped inside the screen.
+fn inspector_origin(size: [f32; 2], pos: Option<[f32; 2]>, w: f32, h: f32) -> [f32; 2] {
+    let home = [(size[0] - w) * 0.62, toolbar_bottom(size) + unit(size) * 0.35];
+    let [x, y] = pos.unwrap_or(home);
+    [
+        x.clamp(0.0, (size[0] - w).max(0.0)),
+        y.clamp(0.0, (size[1] - h).max(0.0)),
+    ]
+}
+
+/// Where the draggable property inspector sits for a given top-left position.
+pub(super) fn panel(size: [f32; 2], pos: Option<[f32; 2]>) -> PanelGeom {
     let u = unit(size);
     let pad = u * 0.16;
-    let gap = u * 0.12;
-    let label_h = u * 0.24;
+    let gap = u * 0.10;
+    let header_h = u * 0.44;
+    let name_h = u * 0.40;
     let slider_h = u * 0.14;
-    let row_h = u * 0.38;
-    let bw = (size[0] * 0.62).min(u * 8.0).max(u * 4.0);
-    let left = (size[0] - bw) / 2.0;
-    let top = toolbar_bottom(size) + u * 0.35;
-    let track_y = top + pad + label_h + u * 0.06;
-    let slider = [left + pad, track_y, bw - pad * 2.0, slider_h];
-    let by = track_y + slider_h + gap;
+    let slider_row = u * 0.46;
+    let vis_h = u * 0.42;
+    let bw = (size[0] * 0.36).min(u * 5.2).max(u * 3.4);
+    let h = pad + header_h + gap + name_h + gap + slider_row + gap + vis_h + pad;
+    let [x, y] = inspector_origin(size, pos, bw, h);
+    let rect = [x, y, bw, h];
+    let header = [x, y, bw, header_h];
+    let button = header_h * 0.72;
+    let close = [x + pad * 0.5, y + (header_h - button) / 2.0, button, button];
+    let confirm = [x + bw - pad * 0.5 - button, y + (header_h - button) / 2.0, button, button];
+    let ny = y + pad + header_h + gap;
+    let name = [x + pad, ny, bw - pad * 2.0, name_h];
+    let sy = ny + name_h + gap + (slider_row - slider_h) / 2.0;
+    let slider = [x + pad, sy, bw - pad * 2.0, slider_h];
+    let vy = ny + name_h + gap + slider_row + gap;
     let each = (bw - pad * 2.0 - gap * 2.0) / 3.0;
-    let buttons = [
-        (Prop::Rename, [left + pad, by, each, row_h]),
-        (Prop::InGame, [left + pad + each + gap, by, each, row_h]),
-        (Prop::InMenu, [left + pad + (each + gap) * 2.0, by, each, row_h]),
+    let vis = [
+        (Vis::Always, [x + pad, vy, each, vis_h]),
+        (Vis::InGame, [x + pad + each + gap, vy, each, vis_h]),
+        (Vis::InMenu, [x + pad + (each + gap) * 2.0, vy, each, vis_h]),
     ];
-    let rect = [left, top, bw, by + row_h + pad - top];
-    PanelGeom { rect, slider, buttons }
+    PanelGeom { rect, header, close, confirm, name, slider, vis }
+}
+
+/// The three action buttons above the selected control: Edit, Copy, Delete.
+pub(super) fn context_menu(size: [f32; 2]) -> [(Ctx, [f32; 4]); 3] {
+    let u = unit(size);
+    let bw = u * 1.25;
+    let bh = u * 0.42;
+    let gap = u * 0.10;
+    let total = bw * 3.0 + gap * 2.0;
+    let left = (size[0] - total) / 2.0;
+    let y = toolbar_bottom(size) + u * 0.30;
+    [
+        (Ctx::Edit, [left, y, bw, bh]),
+        (Ctx::Copy, [left + bw + gap, y, bw, bh]),
+        (Ctx::Delete, [left + (bw + gap) * 2.0, y, bw, bh]),
+    ]
 }
 
 /// The rename overlay: its text field, Cancel button and Save button.
@@ -195,6 +241,14 @@ pub(super) struct Editor {
     slider: Option<u64>,
     /// The selected button is being renamed.
     pub renaming: Option<Rename>,
+    /// The floating property inspector is open.
+    pub inspector_open: bool,
+    /// Its top-left, in window pixels, once the player has dragged it.
+    pub panel_pos: Option<[f32; 2]>,
+    /// The finger dragging the inspector's header, with where it took it.
+    panel_drag: Option<(u64, [f32; 2])>,
+    /// The selected button as it was before the inspector opened; Cancel puts it back.
+    snapshot: Option<(usize, Placed)>,
 }
 
 impl Editor {
@@ -208,6 +262,10 @@ impl Editor {
             drag: None,
             slider: None,
             renaming: None,
+            inspector_open: false,
+            panel_pos: None,
+            panel_drag: None,
+            snapshot: None,
         }
     }
 
@@ -275,6 +333,50 @@ impl Editor {
         )
     }
 
+    /// Opens the inspector on the selected button, remembering it for Cancel.
+    fn open_inspector(&mut self) {
+        if let Some(Sel::Button(i)) = self.selected
+            && let Some(b) = self.current().buttons.get(i).cloned()
+        {
+            self.snapshot = Some((i, b));
+            self.inspector_open = true;
+            self.panel_pos = None;
+        }
+    }
+
+    fn close_inspector(&mut self, keep: bool) {
+        if !keep && let Some((i, b)) = self.snapshot.take()
+            && let Some(slot) = self.current_mut().buttons.get_mut(i)
+        {
+            *slot = b;
+        }
+        self.snapshot = None;
+        self.inspector_open = false;
+        self.panel_drag = None;
+        self.slider = None;
+    }
+
+    fn set_vis(&mut self, vis: Vis) {
+        if let Some(Sel::Button(i)) = self.selected
+            && let Some(b) = self.current_mut().buttons.get_mut(i)
+        {
+            match vis {
+                Vis::Always => {
+                    b.ingame = true;
+                    b.menu = true;
+                }
+                Vis::InGame => {
+                    b.ingame = true;
+                    b.menu = false;
+                }
+                Vis::InMenu => {
+                    b.ingame = false;
+                    b.menu = true;
+                }
+            }
+        }
+    }
+
     /// One finger. `defaults` is the layout Reset puts back. When the player taps Done: the
     /// layouts and the one to use.
     pub(super) fn touch(
@@ -288,9 +390,15 @@ impl Editor {
         match phase {
             TouchPhase::Started => return self.press(id, at, size, defaults),
             TouchPhase::Moved => {
+                if let Some((finger, offset)) = self.panel_drag
+                    && finger == id
+                {
+                    self.panel_pos = Some([at[0] + offset[0], at[1] + offset[1]]);
+                    return None;
+                }
                 if self.slider == Some(id) {
                     if let Some(Sel::Button(i)) = self.selected {
-                        let track = panel(size).slider;
+                        let track = panel(size, self.panel_pos).slider;
                         let v = ((at[0] - track[0]) / track[2].max(1.0)).clamp(0.0, 1.0);
                         if let Some(b) = self.current_mut().buttons.get_mut(i) {
                             b.opacity = (v * 100.0).round() / 100.0;
@@ -321,51 +429,18 @@ impl Editor {
                 }
             }
             TouchPhase::Ended | TouchPhase::Cancelled => {
+                if self.panel_drag.is_some_and(|(finger, _)| finger == id) {
+                    self.panel_drag = None;
+                }
                 if self.slider == Some(id) {
                     self.slider = None;
                 }
                 if self.drag.is_some_and(|(finger, _)| finger == id) {
                     self.drag = None;
-                    self.clear_of_tools(size);
                 }
             }
         }
         None
-    }
-
-    /// The selected button or Esc, let go over the tools, moves to just under them: the tools
-    /// take the taps there, so it couldn't be picked up again.
-    fn clear_of_tools(&mut self, size: [f32; 2]) {
-        let tools = toolbar(size);
-        let pg = panel(size);
-        let has_button = matches!(self.selected, Some(Sel::Button(_)));
-        let cols = |a: [f32; 4], b: [f32; 4]| {
-            a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3]
-        };
-        let overlaps = |r: [f32; 4]| {
-            tools.iter().any(|(_, _, t)| cols(r, *t)) || (has_button && cols(r, pg.rect))
-        };
-        let below = pg.rect[1] + pg.rect[3] + unit(size) * 0.1;
-        let h = size[1];
-        let selected = self.selected;
-        let layout = self.current_mut();
-        match selected {
-            Some(Sel::Button(i)) => {
-                if let Some(b) = layout.buttons.get(i)
-                    && overlaps(b.rect(size))
-                {
-                    let half = b.rect(size)[3] / 2.0;
-                    layout.buttons[i].y = ((below + half) / h).min(1.0);
-                }
-            }
-            Some(Sel::Esc) => {
-                let r = layout.esc_rect(size);
-                if overlaps(r) {
-                    layout.esc[1] = ((below + r[3] / 2.0) / h).min(1.0);
-                }
-            }
-            _ => {}
-        }
     }
 
     fn press(
@@ -406,35 +481,71 @@ impl Editor {
             }
             return None;
         }
-        // The tools come first: a button can't sit over them (`clear_of_tools`).
-        if let Some(&(tool, _, _)) = toolbar(size).iter().find(|(_, _, r)| inside(*r, at)) {
-            return self.tool(tool, defaults);
-        }
-        if let Some(Sel::Button(i)) = self.selected {
-            let pg = panel(size);
+        if self.inspector_open {
+            let pg = panel(size, self.panel_pos);
+            if inside(pg.close, at) {
+                self.close_inspector(false);
+                return None;
+            }
+            if inside(pg.confirm, at) {
+                self.close_inspector(true);
+                return None;
+            }
+            if inside(pg.header, at) {
+                self.panel_drag = Some((id, [pg.rect[0] - at[0], pg.rect[1] - at[1]]));
+                return None;
+            }
+            if inside(pg.name, at) {
+                let label = self.selected_label().unwrap_or_default();
+                self.renaming = Some(Rename { text: label });
+                return None;
+            }
             let u = unit(size);
             let hit = [pg.slider[0], pg.slider[1] - u * 0.16, pg.slider[2], pg.slider[3] + u * 0.32];
             if inside(hit, at) {
                 self.slider = Some(id);
                 let v = ((at[0] - pg.slider[0]) / pg.slider[2].max(1.0)).clamp(0.0, 1.0);
-                if let Some(b) = self.current_mut().buttons.get_mut(i) {
+                if let Some(Sel::Button(i)) = self.selected
+                    && let Some(b) = self.current_mut().buttons.get_mut(i)
+                {
                     b.opacity = (v * 100.0).round() / 100.0;
                 }
                 return None;
             }
-            if let Some(&(prop, r)) = pg.buttons.iter().find(|(_, r)| inside(*r, at)) {
-                let label = self.selected_label().unwrap_or_default();
-                match prop {
-                    Prop::Rename => self.renaming = Some(Rename { text: label }),
-                    Prop::InGame => {
-                        if let Some(b) = self.current_mut().buttons.get_mut(i) {
-                            b.ingame = !b.ingame;
+            if let Some(&(vis, _)) = pg.vis.iter().find(|(_, r)| inside(*r, at)) {
+                self.set_vis(vis);
+                return None;
+            }
+            if inside(pg.rect, at) {
+                return None;
+            }
+            // Tapping outside the inspector keeps what was changed and closes it.
+            self.close_inspector(true);
+        }
+        // The tools come first: a button can't sit over them.
+        if let Some(&(tool, _, _)) = toolbar(size).iter().find(|(_, _, r)| inside(*r, at)) {
+            return self.tool(tool, defaults);
+        }
+        if let Some(Sel::Button(i)) = self.selected {
+            if let Some(&(action, _)) = context_menu(size).iter().find(|(_, r)| inside(*r, at)) {
+                match action {
+                    Ctx::Edit => self.open_inspector(),
+                    Ctx::Copy => {
+                        if let Some(copy) = {
+                            let b = self.current().buttons.get(i).cloned();
+                            b
+                        } {
+                            let mut copy = copy;
+                            copy.x = (copy.x + 0.04).min(1.0);
+                            copy.y = (copy.y + 0.04).min(1.0);
+                            let buttons = &mut self.current_mut().buttons;
+                            buttons.push(copy);
+                            self.selected = Some(Sel::Button(buttons.len() - 1));
                         }
                     }
-                    Prop::InMenu => {
-                        if let Some(b) = self.current_mut().buttons.get_mut(i) {
-                            b.menu = !b.menu;
-                        }
+                    Ctx::Delete => {
+                        self.current_mut().buttons.remove(i);
+                        self.selected = None;
                     }
                 }
                 return None;
@@ -503,11 +614,13 @@ impl Editor {
                 }
             }
             Tool::Layout => {
+                self.close_inspector(true);
                 self.active = (self.active + 1) % self.layouts.len().max(1);
                 self.selected = None;
                 self.slider = None;
             }
             Tool::Reset => {
+                self.close_inspector(true);
                 *layout = defaults.clone();
                 self.selected = None;
                 self.slider = None;

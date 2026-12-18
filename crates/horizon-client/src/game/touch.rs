@@ -1380,7 +1380,7 @@ impl Game<'_> {
     /// Edit HUD over the title: the layout where it would be in the world, the tools and the Add
     /// list.
     fn draw_touch_editor(&self, batch: &mut HudBatch) {
-        use super::touch_editor::{Prop, Sel, Tool};
+        use super::touch_editor::{Ctx, Sel, Tool, Vis};
         let Some(editor) = &self.touch.editor else {
             return;
         };
@@ -1496,37 +1496,91 @@ impl Game<'_> {
                 plate(batch, r, rgba(70, 70, 70, 230), ACTIONS[action].name);
             }
         }
-        // The selected button's properties: opacity slider, rename, and where it shows.
+        // Context actions over the selected button: Edit, Copy, Delete.
         if !editor.picking
+            && !editor.inspector_open
+            && let Some(Sel::Button(i)) = editor.selected
+            && layout.buttons.get(i).is_some()
+        {
+            for &(action, r) in &super::touch_editor::context_menu(fsize) {
+                let (label, fill) = match action {
+                    Ctx::Edit => ("Edit", rgba(70, 70, 70, 240)),
+                    Ctx::Copy => ("Copy", rgba(70, 70, 70, 240)),
+                    Ctx::Delete => ("Delete", rgba(125, 50, 50, 240)),
+                };
+                plate(batch, r, fill, label);
+            }
+        }
+        // The floating, draggable property inspector.
+        if editor.inspector_open
             && let Some(Sel::Button(i)) = editor.selected
             && let Some(b) = layout.buttons.get(i)
         {
-            let pg = super::touch_editor::panel(fsize);
+            let pg = super::touch_editor::panel(fsize, editor.panel_pos);
             let [px, py, pw, ph] = pg.rect.map(|v| v / s);
-            batch.fill(atlas, px - 1.0, py - 1.0, pw + 2.0, ph + 2.0, rgba(255, 255, 255, 80));
-            batch.fill(atlas, px, py, pw, ph, rgba(18, 18, 18, 235));
-            let title = format!("Opacity: {:.0}%", b.opacity * 100.0);
-            batch.text(atlas, &title, px + 6.0, py + 4.0, white, true);
+            batch.fill(atlas, px + 3.0, py + 3.0, pw, ph, rgba(0, 0, 0, 90));
+            batch.fill(atlas, px - 1.0, py - 1.0, pw + 2.0, ph + 2.0, rgba(255, 255, 255, 60));
+            batch.fill(atlas, px, py, pw, ph, rgba(24, 26, 31, 232));
+            // The accent line under the header.
+            let [hx, hy, hw, hh] = pg.header.map(|v| v / s);
+            batch.fill(atlas, hx, hy + hh - 1.0, hw, 1.0, rgba(240, 138, 60, 220));
+            let label = b
+                .label
+                .as_deref()
+                .or_else(|| find_action(&b.id).map(|a| a.label))
+                .unwrap_or("?");
+            let title = format!("Edit: {label}");
+            batch.text(atlas, &title, hx + 6.0, hy + (hh - 8.0) / 2.0, white, true);
+            plate(batch, pg.close, rgba(125, 50, 50, 240), "X");
+            plate(batch, pg.confirm, rgba(50, 130, 70, 240), "OK");
+            let name = format!("Name: {label}");
+            plate(batch, pg.name, rgba(58, 62, 70, 235), &name);
+            // Opacity row: caption, track, filled part and knob.
             let [sx, sy, sw, sh] = pg.slider.map(|v| v / s);
-            batch.fill(atlas, sx, sy, sw, sh, rgba(255, 255, 255, 60));
+            let caption = format!("Opacity: {:.0}%", b.opacity * 100.0);
+            batch.text(atlas, &caption, sx, sy - 11.0, rgba(255, 255, 255, 220), true);
+            batch.fill(atlas, sx, sy, sw, sh, rgba(255, 255, 255, 55));
             let fill_w = sw * b.opacity;
-            batch.fill(atlas, sx, sy, fill_w, sh, rgba(90, 160, 255, 230));
-            let knob = (sh * 1.7).max(6.0);
+            batch.fill(atlas, sx, sy, fill_w, sh, rgba(240, 138, 60, 240));
+            let knob = (sh * 1.8).max(7.0);
             batch.fill(
                 atlas,
                 sx + fill_w - knob / 2.0,
                 sy + sh / 2.0 - knob / 2.0,
                 knob,
                 knob,
-                rgba(255, 255, 255, 245),
+                rgba(255, 255, 255, 250),
             );
-            for &(prop, r) in &pg.buttons {
-                let label = match prop {
-                    Prop::Rename => "Rename".to_owned(),
-                    Prop::InGame => format!("In Game: {}", if b.ingame { "ON" } else { "OFF" }),
-                    Prop::InMenu => format!("In Menus: {}", if b.menu { "ON" } else { "OFF" }),
+            let active = if b.ingame && b.menu {
+                Some(Vis::Always)
+            } else if b.ingame {
+                Some(Vis::InGame)
+            } else if b.menu {
+                Some(Vis::InMenu)
+            } else {
+                None
+            };
+            for &(vis, r) in &pg.vis {
+                let (label, fill) = if active == Some(vis) {
+                    (
+                        match vis {
+                            Vis::Always => "Always",
+                            Vis::InGame => "In game",
+                            Vis::InMenu => "In menu",
+                        },
+                        rgba(70, 118, 190, 245),
+                    )
+                } else {
+                    (
+                        match vis {
+                            Vis::Always => "Always",
+                            Vis::InGame => "In game",
+                            Vis::InMenu => "In menu",
+                        },
+                        rgba(58, 62, 70, 230),
+                    )
                 };
-                plate(batch, r, rgba(70, 70, 70, 240), &label);
+                plate(batch, r, fill, label);
             }
         }
         if let Some(rename) = &editor.renaming {
