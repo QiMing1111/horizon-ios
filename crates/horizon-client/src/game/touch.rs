@@ -923,7 +923,7 @@ impl Controls {
             }
             Role::Scroll => out.push(Out::Wheel(dy as f32 / layout.line)),
             Role::Drag => out.push(Out::Cursor(at)),
-            Role::Look | Role::Key(_) => {
+            Role::Look => {
                 if dx != 0.0 || dy != 0.0 {
                     if self.virtual_mouse {
                         self.pointer_to(dx, dy, layout.size);
@@ -941,6 +941,9 @@ impl Controls {
                     }
                 }
             }
+            // A finger on a button keeps it: sliding it never turns the view or moves the
+            // pointer. Only a finger that went down off the buttons looks around.
+            Role::Key(_) => {}
             Role::Stick | Role::Second | Role::Escape => {}
         }
     }

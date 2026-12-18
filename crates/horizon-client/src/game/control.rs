@@ -652,8 +652,15 @@ impl Game<'_> {
                         None => return ok(),
                     }
                 };
+                // Sneak and sprint are ToggleKeyMappings: a key press flips them, not just
+                // holds them down. The window's keyboard reaches that through `mapped_key`;
+                // a key sent by a touch button (`horizon-ctl key`) has to take the same way,
+                // or a toggled sprint would last only while the button is held.
+                let toggled = matches!(key, KeyCode::ShiftLeft | KeyCode::ControlLeft);
                 match arg(2)? {
+                    "down" if toggled => self.mapped_key(key, true, false, physical)?,
                     "down" => self.control_key_down(key, physical)?,
+                    "up" if toggled => self.mapped_key(key, false, false, physical)?,
                     "up" => {
                         self.keys.remove(&key);
                         self.physical_keys.remove(&key);
@@ -662,6 +669,12 @@ impl Game<'_> {
                     "repeat" => {
                         self.physical_keys.insert(physical);
                         self.mapped_key(key, true, true, key)?;
+                    }
+                    "tap" if toggled => {
+                        self.mapped_key(key, true, false, physical)?;
+                        self.mapped_key(key, false, false, physical)?;
+                        self.physical_keys.remove(&physical);
+                        self.debug_key(physical, horizon_client::debug_keys::KeyAction::Release);
                     }
                     "tap" => {
                         self.control_key_down(key, physical)?;
