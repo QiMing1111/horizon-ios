@@ -569,6 +569,8 @@ impl Game<'_> {
                 .collect::<Vec<_>>()
         };
         match &title.mode {
+            Mode::Launcher => json!({ "mode": "launcher" }),
+            Mode::LauncherHelp => json!({ "mode": "launcher-help" }),
             Mode::Main => json!({ "mode": "main", "worlds": worlds() }),
             Mode::Select {
                 worlds: list,
