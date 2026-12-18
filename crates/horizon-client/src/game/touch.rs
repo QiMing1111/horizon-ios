@@ -692,7 +692,7 @@ pub(super) struct Controls {
     hud: HudFile,
     loaded: bool,
     /// Edit HUD, while it is open.
-    editor: Option<super::touch_editor::Editor>,
+    pub(super) editor: Option<super::touch_editor::Editor>,
     /// The virtual mouse: a visible pointer moved by dragging, clicks at the pointer.
     virtual_mouse: bool,
     /// The virtual pointer, in window pixels.

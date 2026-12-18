@@ -338,11 +338,12 @@ impl Editor {
     fn clear_of_tools(&mut self, size: [f32; 2]) {
         let tools = toolbar(size);
         let pg = panel(size);
+        let has_button = matches!(self.selected, Some(Sel::Button(_)));
         let cols = |a: [f32; 4], b: [f32; 4]| {
             a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3]
         };
         let overlaps = |r: [f32; 4]| {
-            tools.iter().any(|(_, _, t)| cols(r, *t)) || (matches!(self.selected, Some(Sel::Button(_))) && cols(r, pg.rect))
+            tools.iter().any(|(_, _, t)| cols(r, *t)) || (has_button && cols(r, pg.rect))
         };
         let below = pg.rect[1] + pg.rect[3] + unit(size) * 0.1;
         let h = size[1];
