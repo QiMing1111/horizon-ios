@@ -57,7 +57,12 @@ impl Game<'_> {
             self.touch.keyboard_hidden = false;
         }
         self.touch.field_focused = focused;
-        let want = focused && !(cfg!(target_os = "ios") && self.touch.keyboard_hidden);
+        let renaming = self
+            .touch
+            .editor
+            .as_ref()
+            .is_some_and(|e| e.is_renaming());
+        let want = renaming || focused && !(cfg!(target_os = "ios") && self.touch.keyboard_hidden);
         if want != self.ime_allowed
             && let Some(window) = &self.window
         {

@@ -20,6 +20,7 @@ use std::time::{Duration, Instant};
 use winit::event::{
     DeviceId, ElementState, MouseButton, MouseScrollDelta, Touch, TouchPhase, WindowEvent,
 };
+use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{Window, WindowId};
 
 /// A press held this long without moving becomes a drag instead of a scroll.
@@ -186,6 +187,10 @@ pub(super) struct Placed {
     pub menu: bool,
     /// Its own name on the button (none: the action's default label).
     pub label: Option<String>,
+    /// Its own opacity, 0 to 1 (multiplied by the layout's).
+    pub opacity: f32,
+    /// Shown and usable in the world.
+    pub ingame: bool,
 }
 
 impl Placed {
@@ -261,6 +266,8 @@ fn parse_buttons(value: &serde_json::Value) -> Vec<Placed> {
                         aspect: b.get("aspect").and_then(serde_json::Value::as_f64).map_or(1.0, |v| (v as f32).clamp(0.15, 8.0)),
                         menu: b.get("menu").and_then(serde_json::Value::as_bool).unwrap_or(false),
                         label: b.get("label").and_then(serde_json::Value::as_str).map(|s| s.chars().take(32).collect()),
+                        opacity: b.get("opacity").and_then(serde_json::Value::as_f64).map_or(1.0, |v| (v as f32).clamp(0.0, 1.0)),
+                        ingame: b.get("ingame").and_then(serde_json::Value::as_bool).unwrap_or(true),
                     })
                 })
                 .collect()
@@ -323,7 +330,7 @@ fn save_layouts(file: &HudFile) {
         Some(l) => serde_json::json!({
             "buttons": l.buttons.iter().map(|b| serde_json::json!({
                 "id": b.id, "x": b.x, "y": b.y, "size": b.size, "aspect": b.aspect, "menu": b.menu,
-                "label": b.label,
+                "label": b.label, "opacity": b.opacity, "ingame": b.ingame,
             })).collect::<Vec<_>>(),
             "stick": l.stick,
             "esc": l.esc,
@@ -362,6 +369,10 @@ pub(super) struct Pad {
     pub id: &'static str,
     /// Shown and usable in screens as well as in the world.
     pub menu: bool,
+    /// Shown and usable in the world.
+    pub ingame: bool,
+    /// Its own opacity, 0 to 1.
+    pub opacity: f32,
 }
 
 /// Where everything sits for a window of `size` pixels whose GUI is drawn at `gui_scale`.
@@ -423,6 +434,8 @@ impl Layout {
                 .find(|a| a.key == key)
                 .map_or("", |a| a.id),
             menu: false,
+            ingame: true,
+            opacity: 1.0,
         };
         let keys = vec![
             key(col(0.0), row(0.0), u, Key::Pad(Button::South), "Jump"),
@@ -493,6 +506,8 @@ impl Layout {
                         label: p.label.clone().unwrap_or_else(|| a.label.to_owned()),
                         id: a.id,
                         menu: p.menu,
+                        ingame: p.ingame,
+                        opacity: p.opacity,
                     })
                 })
                 .collect();
@@ -528,6 +543,8 @@ impl Layout {
                 menu: k.menu,
                 label: (k.label.as_str() != find_action(&k.id).map_or("", |a| a.label))
                     .then(|| k.label.clone()),
+                opacity: k.opacity,
+                ingame: k.ingame,
             })
             .collect()
     }
@@ -762,6 +779,9 @@ impl Controls {
         let i = layout.key_at(at)?;
         let key = layout.keys.get(i)?.key;
         if self.controls_hidden && !matches!(key, Key::HideControls) {
+            return None;
+        }
+        if world && !layout.keys[i].ingame {
             return None;
         }
         if !world && !layout.keys[i].menu {
@@ -1091,24 +1111,93 @@ impl Game<'_> {
     fn touch_editor_event(&mut self, touch: &Touch, at: [f64; 2], size: [u32; 2]) {
         let fsize = [size[0] as f32, size[1] as f32];
         let defaults = self.default_hud(size);
-        let Some(editor) = &mut self.touch.editor else {
-            return;
-        };
-        let at = [at[0] as f32, at[1] as f32];
-        if let Some((layouts, active)) = editor.touch(touch.id, touch.phase, at, fsize, &defaults) {
-            // A layout like the default is no layout: it follows the game's later changes.
-            let layouts: Vec<Option<HudLayout>> = layouts
-                .into_iter()
-                .map(|l| (l != defaults).then_some(l))
-                .collect();
-            self.touch.hud = HudFile { active, layouts };
-            if self.touch.hud.layouts.iter().all(Option::is_none) && active == 0 {
-                let _ = std::fs::remove_file(LAYOUT_FILE);
-            } else {
-                save_layouts(&self.touch.hud);
+        let was_renaming = self.touch.editor.as_ref().is_some_and(|e| e.is_renaming());
+        {
+            let Some(editor) = &mut self.touch.editor else {
+                return;
+            };
+            let at = [at[0] as f32, at[1] as f32];
+            if let Some((layouts, active)) = editor.touch(touch.id, touch.phase, at, fsize, &defaults)
+            {
+                // A layout like the default is no layout: it follows the game's later changes.
+                let layouts: Vec<Option<HudLayout>> = layouts
+                    .into_iter()
+                    .map(|l| (l != defaults).then_some(l))
+                    .collect();
+                self.touch.hud = HudFile { active, layouts };
+                if self.touch.hud.layouts.iter().all(Option::is_none) && active == 0 {
+                    let _ = std::fs::remove_file(LAYOUT_FILE);
+                } else {
+                    save_layouts(&self.touch.hud);
+                }
+                self.touch.editor = None;
             }
-            self.touch.editor = None;
         }
+        let renaming = self.touch.editor.as_ref().is_some_and(|e| e.is_renaming());
+        if renaming && !was_renaming {
+            self.touch.keyboard_hidden = false;
+        }
+        self.sync_ime();
+    }
+
+    /// While a button's name is being typed, the keyboard and IME type into that name and
+    /// nothing else reaches the game. Returns whether the event was used this way.
+    pub(super) fn editor_rename_event(&mut self, event: &WindowEvent) -> bool {
+        if !self.touch.editor.as_ref().is_some_and(|e| e.is_renaming()) {
+            return false;
+        }
+        let mut used = true;
+        match event {
+            WindowEvent::Ime(winit::event::Ime::Commit(text)) => {
+                if let Some(editor) = self.touch.editor.as_mut() {
+                    editor.rename_text(text);
+                }
+            }
+            WindowEvent::Ime(winit::event::Ime::Preedit(..) | winit::event::Ime::Disabled) => {}
+            WindowEvent::KeyboardInput { event: key, .. } => {
+                if key.state == ElementState::Pressed {
+                    match key.physical_key {
+                        PhysicalKey::Code(KeyCode::Backspace) => {
+                            if let Some(editor) = self.touch.editor.as_mut() {
+                                editor.rename_backspace();
+                            }
+                        }
+                        PhysicalKey::Code(KeyCode::Enter | KeyCode::NumpadEnter) => {
+                            if let Some(editor) = self.touch.editor.as_mut() {
+                                editor.rename_confirm();
+                            }
+                        }
+                        PhysicalKey::Code(KeyCode::Escape) => {
+                            if let Some(editor) = self.touch.editor.as_mut() {
+                                editor.rename_cancel();
+                            }
+                        }
+                        _ => {
+                            let newline = matches!(
+                                &key.logical_key,
+                                winit::keyboard::Key::Character(c) if c == "\n" || c == "\r"
+                            );
+                            if newline {
+                                if let Some(editor) = self.touch.editor.as_mut() {
+                                    editor.rename_confirm();
+                                }
+                            } else if let Some(text) = key.text.as_deref() {
+                                if let Some(editor) = self.touch.editor.as_mut() {
+                                    editor.rename_text(text);
+                                }
+                            } else {
+                                used = false;
+                            }
+                        }
+                    }
+                }
+            }
+            _ => used = false,
+        }
+        if used {
+            self.sync_ime();
+        }
+        used
     }
 
     /// Whether the chat screen is open (its buttons show).
@@ -1291,7 +1380,7 @@ impl Game<'_> {
     /// Edit HUD over the title: the layout where it would be in the world, the tools and the Add
     /// list.
     fn draw_touch_editor(&self, batch: &mut HudBatch) {
-        use super::touch_editor::{Sel, Tool};
+        use super::touch_editor::{Prop, Sel, Tool};
         let Some(editor) = &self.touch.editor else {
             return;
         };
@@ -1350,7 +1439,7 @@ impl Game<'_> {
             let fill = if editor.selected == Some(Sel::Button(i)) {
                 selected
             } else {
-                rgba(255, 255, 255, fade(50))
+                rgba(255, 255, 255, fade((50.0 * b.opacity) as u8))
             };
             plate(batch, b.rect(fsize), fill, label);
         }
@@ -1406,6 +1495,60 @@ impl Game<'_> {
             for (action, r) in tiles {
                 plate(batch, r, rgba(70, 70, 70, 230), ACTIONS[action].name);
             }
+        }
+        // The selected button's properties: opacity slider, rename, and where it shows.
+        if !editor.picking
+            && let Some(Sel::Button(i)) = editor.selected
+            && let Some(b) = layout.buttons.get(i)
+        {
+            let pg = super::touch_editor::panel(fsize);
+            let [px, py, pw, ph] = pg.rect.map(|v| v / s);
+            batch.fill(atlas, px - 1.0, py - 1.0, pw + 2.0, ph + 2.0, rgba(255, 255, 255, 80));
+            batch.fill(atlas, px, py, pw, ph, rgba(18, 18, 18, 235));
+            let title = format!("Opacity: {:.0}%", b.opacity * 100.0);
+            batch.text(atlas, &title, px + 6.0, py + 4.0, white, true);
+            let [sx, sy, sw, sh] = pg.slider.map(|v| v / s);
+            batch.fill(atlas, sx, sy, sw, sh, rgba(255, 255, 255, 60));
+            let fill_w = sw * b.opacity;
+            batch.fill(atlas, sx, sy, fill_w, sh, rgba(90, 160, 255, 230));
+            let knob = (sh * 1.7).max(6.0);
+            batch.fill(
+                atlas,
+                sx + fill_w - knob / 2.0,
+                sy + sh / 2.0 - knob / 2.0,
+                knob,
+                knob,
+                rgba(255, 255, 255, 245),
+            );
+            for &(prop, r) in &pg.buttons {
+                let label = match prop {
+                    Prop::Rename => "Rename".to_owned(),
+                    Prop::InGame => format!("In Game: {}", if b.ingame { "ON" } else { "OFF" }),
+                    Prop::InMenu => format!("In Menus: {}", if b.menu { "ON" } else { "OFF" }),
+                };
+                plate(batch, r, rgba(70, 70, 70, 240), &label);
+            }
+        }
+        if let Some(rename) = &editor.renaming {
+            let (field, cancel, save) = super::touch_editor::rename_panel(fsize);
+            batch.fill(atlas, 0.0, 0.0, fsize[0] / s, fsize[1] / s, rgba(0, 0, 0, 170));
+            let [fx, fy, fw, fh] = field.map(|v| v / s);
+            batch.fill(atlas, fx - 1.0, fy - 1.0, fw + 2.0, fh + 2.0, rgba(255, 255, 255, 140));
+            batch.fill(atlas, fx, fy, fw, fh, rgba(15, 15, 15, 245));
+            let cursor = format!("{}_", rename.text);
+            let tw = HudBatch::text_width(atlas, &cursor);
+            let fit = ((fw - 12.0) / tw.max(1.0)).min(1.0);
+            let (lx, ly) = (fx + 6.0, fy + (fh - 8.0) / 2.0);
+            let start = batch.vertices.len();
+            batch.text(atlas, &cursor, 0.0, 0.0, white, true);
+            for v in &mut batch.vertices[start..] {
+                v.pos = [lx + v.pos[0] * fit, ly + v.pos[1] * fit];
+            }
+            let hint = "Type the button's name, then Save";
+            let hw = HudBatch::text_width(atlas, hint);
+            batch.text(atlas, hint, fx + (fw - hw) / 2.0, fy - 14.0, rgba(255, 255, 255, 200), true);
+            plate(batch, cancel, rgba(120, 50, 50, 240), "Cancel");
+            plate(batch, save, rgba(50, 130, 70, 240), "Save");
         }
     }
 
@@ -1474,7 +1617,7 @@ impl Game<'_> {
                 let visible = if self.touch.controls_hidden {
                     matches!(key.key, Key::HideControls)
                 } else if world {
-                    true
+                    key.ingame
                 } else {
                     key.menu
                 };
@@ -1482,9 +1625,11 @@ impl Game<'_> {
                     continue;
                 }
                 let [x, y, w, h] = key.rect.map(|v| v / s);
-                batch.fill(atlas, x - 1.0, y - 1.0, w + 2.0, h + 2.0, edge);
+                let alpha = |c: u32| with_alpha(c, key.opacity);
+                batch.fill(atlas, x - 1.0, y - 1.0, w + 2.0, h + 2.0, alpha(edge));
                 let colour = if self.touch.key_held(i) { down } else { idle };
-                batch.fill(atlas, x, y, w, h, colour);
+                batch.fill(atlas, x, y, w, h, alpha(colour));
+                let ink = alpha(ink);
                 let tw = HudBatch::text_width(atlas, &key.label);
                 let fit = ((w - 3.0) / tw.max(1.0)).min(1.0);
                 if fit >= 1.0 {
@@ -1596,6 +1741,13 @@ impl Game<'_> {
             }
         }
     }
+}
+
+/// The colour with its alpha scaled by `factor` (a button's own opacity).
+fn with_alpha(color: u32, factor: f32) -> u32 {
+    let a = ((color >> 24) & 0xff) as f32;
+    let na = (a * factor).round().clamp(0.0, 255.0) as u32;
+    (color & 0x00ff_ffff) | (na << 24)
 }
 
 #[cfg(test)]

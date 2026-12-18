@@ -6,7 +6,7 @@
 //! The logic is plain data in and out, as in touch.rs: `Editor::touch` takes a finger in window
 //! pixels and says when the player is done.
 
-use super::touch::{ACTIONS, HudLayout, LAYOUTS, Placed};
+use super::touch::{ACTIONS, HudLayout, LAYOUTS, Placed, find_action};
 use winit::event::TouchPhase;
 
 /// The editor's own buttons, along the top.
@@ -31,6 +31,68 @@ pub(super) const TOOLS: [(Tool, &str); 7] = [
     (Tool::Reset, "Reset"),
     (Tool::Done, "Done"),
 ];
+
+/// A property button under the toolbar, shown while a button is selected.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Prop {
+    Rename,
+    InGame,
+    InMenu,
+}
+
+/// The property panel's pieces for a screen, in window pixels.
+pub(super) struct PanelGeom {
+    pub rect: [f32; 4],
+    /// The opacity track.
+    pub slider: [f32; 4],
+    pub buttons: [(Prop, [f32; 4]); 3],
+}
+
+/// Where the property panel sits: right under the tools, while a button is selected.
+pub(super) fn panel(size: [f32; 2]) -> PanelGeom {
+    let u = unit(size);
+    let pad = u * 0.16;
+    let gap = u * 0.12;
+    let label_h = u * 0.24;
+    let slider_h = u * 0.14;
+    let row_h = u * 0.38;
+    let bw = (size[0] * 0.62).min(u * 8.0).max(u * 4.0);
+    let left = (size[0] - bw) / 2.0;
+    let top = toolbar_bottom(size) + u * 0.35;
+    let track_y = top + pad + label_h + u * 0.06;
+    let slider = [left + pad, track_y, bw - pad * 2.0, slider_h];
+    let by = track_y + slider_h + gap;
+    let each = (bw - pad * 2.0 - gap * 2.0) / 3.0;
+    let buttons = [
+        (Prop::Rename, [left + pad, by, each, row_h]),
+        (Prop::InGame, [left + pad + each + gap, by, each, row_h]),
+        (Prop::InMenu, [left + pad + (each + gap) * 2.0, by, each, row_h]),
+    ];
+    let rect = [left, top, bw, by + row_h + pad - top];
+    PanelGeom { rect, slider, buttons }
+}
+
+/// The rename overlay: its text field, Cancel button and Save button.
+pub(super) fn rename_panel(size: [f32; 2]) -> ([f32; 4], [f32; 4], [f32; 4]) {
+    let u = unit(size);
+    let [w, h] = size;
+    let box_w = (w * 0.62).min(u * 8.0).max(u * 4.0);
+    let left = (w - box_w) / 2.0;
+    let field_h = u * 0.6;
+    let top = h * 0.30;
+    let field = [left, top, box_w, field_h];
+    let gap = u * 0.16;
+    let bw = (box_w - gap) / 2.0;
+    let button_y = top + field_h + gap;
+    let cancel = [left, button_y, bw, u * 0.42];
+    let save = [left + bw + gap, button_y, bw, u * 0.42];
+    (field, cancel, save)
+}
+
+/// The name being typed for the selected button.
+pub(super) struct Rename {
+    pub text: String,
+}
 
 /// What is selected.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -129,6 +191,10 @@ pub(super) struct Editor {
     /// The finger moving the selection, and where it holds it (from the button's centre, or the
     /// stick area's corner).
     drag: Option<(u64, [f32; 2])>,
+    /// The finger dragging the selected button's opacity slider.
+    slider: Option<u64>,
+    /// The selected button is being renamed.
+    pub renaming: Option<Rename>,
 }
 
 impl Editor {
@@ -140,6 +206,8 @@ impl Editor {
             selected: None,
             picking: false,
             drag: None,
+            slider: None,
+            renaming: None,
         }
     }
 
@@ -150,6 +218,61 @@ impl Editor {
 
     fn current_mut(&mut self) -> &mut HudLayout {
         &mut self.layouts[self.active]
+    }
+
+    /// Whether a name is being typed in the editor.
+    pub(super) fn is_renaming(&self) -> bool {
+        self.renaming.is_some()
+    }
+
+    /// Appends committed text to the name being typed (up to 16 characters).
+    pub(super) fn rename_text(&mut self, text: &str) {
+        if let Some(rename) = &mut self.renaming {
+            for ch in text.chars().filter(|c| !c.is_control()) {
+                if rename.text.chars().count() >= 16 {
+                    break;
+                }
+                rename.text.push(ch);
+            }
+        }
+    }
+
+    pub(super) fn rename_backspace(&mut self) {
+        if let Some(rename) = &mut self.renaming {
+            rename.text.pop();
+        }
+    }
+
+    pub(super) fn rename_cancel(&mut self) {
+        self.renaming = None;
+    }
+
+    /// Keeps the typed name on the selected button (empty: back to the action's own name).
+    pub(super) fn rename_confirm(&mut self) {
+        let Some(rename) = self.renaming.take() else {
+            return;
+        };
+        let Some(Sel::Button(i)) = self.selected else {
+            return;
+        };
+        let text: String = rename.text.trim().chars().take(16).collect();
+        if let Some(button) = self.current_mut().buttons.get_mut(i) {
+            button.label = (!text.is_empty()).then_some(text);
+        }
+    }
+
+    /// The label the selected button shows now (its own, else its action's).
+    pub(super) fn selected_label(&self) -> Option<String> {
+        let Some(Sel::Button(i)) = self.selected else {
+            return None;
+        };
+        let button = self.current().buttons.get(i)?;
+        Some(
+            button
+                .label
+                .clone()
+                .unwrap_or_else(|| find_action(&button.id).map_or("?", |a| a.label).to_owned()),
+        )
     }
 
     /// One finger. `defaults` is the layout Reset puts back. When the player taps Done: the
@@ -165,6 +288,16 @@ impl Editor {
         match phase {
             TouchPhase::Started => return self.press(id, at, size, defaults),
             TouchPhase::Moved => {
+                if self.slider == Some(id) {
+                    if let Some(Sel::Button(i)) = self.selected {
+                        let track = panel(size).slider;
+                        let v = ((at[0] - track[0]) / track[2].max(1.0)).clamp(0.0, 1.0);
+                        if let Some(b) = self.current_mut().buttons.get_mut(i) {
+                            b.opacity = (v * 100.0).round() / 100.0;
+                        }
+                    }
+                    return None;
+                }
                 if let (Some((finger, offset)), Some(sel)) = (self.drag, self.selected)
                     && finger == id
                 {
@@ -188,6 +321,9 @@ impl Editor {
                 }
             }
             TouchPhase::Ended | TouchPhase::Cancelled => {
+                if self.slider == Some(id) {
+                    self.slider = None;
+                }
                 if self.drag.is_some_and(|(finger, _)| finger == id) {
                     self.drag = None;
                     self.clear_of_tools(size);
@@ -201,12 +337,14 @@ impl Editor {
     /// take the taps there, so it couldn't be picked up again.
     fn clear_of_tools(&mut self, size: [f32; 2]) {
         let tools = toolbar(size);
-        let overlaps = |r: [f32; 4]| {
-            tools.iter().any(|(_, _, t)| {
-                r[0] < t[0] + t[2] && t[0] < r[0] + r[2] && r[1] < t[1] + t[3] && t[1] < r[1] + r[3]
-            })
+        let pg = panel(size);
+        let cols = |a: [f32; 4], b: [f32; 4]| {
+            a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3]
         };
-        let below = toolbar_bottom(size) + unit(size) * 0.1;
+        let overlaps = |r: [f32; 4]| {
+            tools.iter().any(|(_, _, t)| cols(r, *t)) || (matches!(self.selected, Some(Sel::Button(_))) && cols(r, pg.rect))
+        };
+        let below = pg.rect[1] + pg.rect[3] + unit(size) * 0.1;
         let h = size[1];
         let selected = self.selected;
         let layout = self.current_mut();
@@ -236,6 +374,15 @@ impl Editor {
         size: [f32; 2],
         defaults: &HudLayout,
     ) -> Option<(Vec<HudLayout>, usize)> {
+        if self.renaming.is_some() {
+            let (_, cancel, save) = rename_panel(size);
+            if inside(cancel, at) {
+                self.rename_cancel();
+            } else if inside(save, at) {
+                self.rename_confirm();
+            }
+            return None;
+        }
         if self.picking {
             let (panel, tiles) = picker(size, &self.current().buttons);
             if let Some(&(action, _)) = tiles.iter().find(|(_, r)| inside(*r, at)) {
@@ -248,6 +395,8 @@ impl Editor {
                     aspect: 1.0,
                     menu: false,
                     label: None,
+                    opacity: 1.0,
+                    ingame: true,
                 });
                 self.selected = Some(Sel::Button(buttons.len() - 1));
                 self.picking = false;
@@ -259,6 +408,36 @@ impl Editor {
         // The tools come first: a button can't sit over them (`clear_of_tools`).
         if let Some(&(tool, _, _)) = toolbar(size).iter().find(|(_, _, r)| inside(*r, at)) {
             return self.tool(tool, defaults);
+        }
+        if let Some(Sel::Button(i)) = self.selected {
+            let pg = panel(size);
+            let u = unit(size);
+            let hit = [pg.slider[0], pg.slider[1] - u * 0.16, pg.slider[2], pg.slider[3] + u * 0.32];
+            if inside(hit, at) {
+                self.slider = Some(id);
+                let v = ((at[0] - pg.slider[0]) / pg.slider[2].max(1.0)).clamp(0.0, 1.0);
+                if let Some(b) = self.current_mut().buttons.get_mut(i) {
+                    b.opacity = (v * 100.0).round() / 100.0;
+                }
+                return None;
+            }
+            if let Some(&(prop, r)) = pg.buttons.iter().find(|(_, r)| inside(*r, at)) {
+                let label = self.selected_label().unwrap_or_default();
+                match prop {
+                    Prop::Rename => self.renaming = Some(Rename { text: label }),
+                    Prop::InGame => {
+                        if let Some(b) = self.current_mut().buttons.get_mut(i) {
+                            b.ingame = !b.ingame;
+                        }
+                    }
+                    Prop::InMenu => {
+                        if let Some(b) = self.current_mut().buttons.get_mut(i) {
+                            b.menu = !b.menu;
+                        }
+                    }
+                }
+                return None;
+            }
         }
         let [w, h] = size;
         let layout = self.current();
@@ -325,10 +504,12 @@ impl Editor {
             Tool::Layout => {
                 self.active = (self.active + 1) % self.layouts.len().max(1);
                 self.selected = None;
+                self.slider = None;
             }
             Tool::Reset => {
                 *layout = defaults.clone();
                 self.selected = None;
+                self.slider = None;
             }
             Tool::Done => return Some((self.layouts.clone(), self.active)),
         }
@@ -370,6 +551,8 @@ mod tests {
             aspect: 1.0,
             menu: false,
             label: None,
+            opacity: 1.0,
+            ingame: true,
         }
     }
     fn layout(buttons: Vec<Placed>) -> HudLayout {

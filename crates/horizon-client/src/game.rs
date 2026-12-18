@@ -17208,6 +17208,7 @@ impl ApplicationHandler for Game<'_> {
         }
         // iOS: the system keyboard's return key arrives as a typed line break (touch.rs).
         if cfg!(target_os = "ios")
+            && !self.touch.editor.as_ref().is_some_and(|e| e.is_renaming())
             && let WindowEvent::KeyboardInput { event: key, .. } = &event
             && matches!(&key.logical_key, winit::keyboard::Key::Character(c) if c == "\n" || c == "\r")
         {
@@ -17340,6 +17341,10 @@ impl Game<'_> {
         }
     }
     fn handle_window_event_inner(&mut self, event_loop: &dyn EventLoopCtl, mut event: WindowEvent) {
+        // A button being renamed in Edit HUD takes the keyboard and IME; nothing reaches the game.
+        if self.editor_rename_event(&event) {
+            return;
+        }
         if let WindowEvent::Focused(false) = &event {
             self.physical_keys.clear();
             self.physical_buttons.clear();
