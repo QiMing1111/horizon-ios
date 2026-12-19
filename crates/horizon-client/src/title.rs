@@ -833,21 +833,77 @@ fn draw_launcher_help(atlas: &HudAtlas, batch: &mut HudBatch, w: f32, h: f32) {
     l_panel(batch, atlas, panel, rgba(22, 25, 31, 240), rgba(255, 255, 255, 70));
     let white = rgba(245, 245, 248, 255);
     let dim = rgba(185, 190, 202, 235);
-    l_text_center(batch, atlas, "Ferrite Studio · 帮助 / Help", w / 2.0, panel[1] + 8.0, rgba(240, 138, 60, 255));
+    l_text_center(
+        batch,
+        atlas,
+        &ft(
+            "Ferrite Studio · Help",
+            "Ferrite Studio · 帮助",
+            "Ferrite Studio · Справка",
+            "Ferrite Studio · ヘルプ",
+        ),
+        w / 2.0,
+        panel[1] + 8.0,
+        rgba(240, 138, 60, 255),
+    );
     let lines = [
-        "Enter Minecraft — 打开原版 Java 风格主菜单（经典界面）",
-        "Touch Studio — 长按空白添加控件，选中后可编辑/复制/删除，支持浮动属性面板",
-        "Mod Menu — 查看内置模组与用户模组（含不支持平台的用户模组状态）",
-        "Export Logs — 导出 latest.log / 崩溃日志用于反馈问题",
-        "Settings / Extra Settings — 画面、触控、键鼠、语言等设置",
-        "Launcher — 经典主菜单右下角按钮可返回此主页",
+        ft(
+            "Enter Minecraft — opens the classic Java-style main menu",
+            "Enter Minecraft — 打开原版 Java 风格主菜单（经典界面）",
+            "Enter Minecraft — классическое меню Java",
+            "Enter Minecraft — クラシック Java メインメニュー",
+        ),
+        ft(
+            "Touch Studio — long-press blank space for the menu; tap a button to edit, copy or delete; drag to move",
+            "Touch Studio — 长按空白处显示菜单；点按键可修改/复制/删除；拖动移动，拖角标缩放",
+            "Touch Studio — долгое нажатие на пустое место: меню; коснитесь кнопки, чтобы изменить, копировать или удалить; тяните, чтобы двигать",
+            "Touch Studio — 空白を長押しでメニュー、ボタンをタップで編集・複製・削除、ドラッグで移動",
+        ),
+        ft(
+            "Mod Menu — built-in and user mods",
+            "Mod Menu — 查看内置模组与用户模组",
+            "Mod Menu — встроенные и пользовательские моды",
+            "Mod Menu — 内蔵・ユーザーモッド",
+        ),
+        ft(
+            "Export Logs — latest.log and crash reports",
+            "Export Logs — 导出 latest.log / 崩溃日志用于反馈问题",
+            "Export Logs — latest.log и отчёты о сбоях",
+            "Export Logs — latest.log とクラッシュレポート",
+        ),
+        ft(
+            "Settings / Extra Settings — video, touch, keys, language",
+            "Settings / Extra Settings — 画面、触控、键鼠、语言等设置",
+            "Settings / Extra Settings — графика, касания, клавиши, язык",
+            "Settings / Extra Settings — 映像・タッチ・キー・言語",
+        ),
+        ft(
+            "Launcher — bottom-right button on the classic main menu returns here",
+            "Launcher — 经典主菜单右下角按钮可返回此主页",
+            "Launcher — кнопка внизу справа в меню возвращает сюда",
+            "Launcher — メインメニュー右下のボタンでここに戻る",
+        ),
     ];
     for (i, line) in lines.iter().enumerate() {
-        batch.text(atlas, line, panel[0] + 10.0, panel[1] + 26.0 + i as f32 * 14.0, if i == 0 { white } else { dim }, true);
+        batch.text(
+            atlas,
+            line,
+            panel[0] + 10.0,
+            panel[1] + 26.0 + i as f32 * 14.0,
+            if i == 0 { white } else { dim },
+            true,
+        );
     }
     let back = [w / 2.0 - 50.0, panel[1] + panel[3] - 24.0, 100.0, 18.0];
     l_panel(batch, atlas, back, rgba(70, 76, 90, 245), rgba(255, 255, 255, 80));
-    l_text_center(batch, atlas, "返回 Back", w / 2.0, back[1] + 5.0, white);
+    l_text_center(
+        batch,
+        atlas,
+        &ft("Back", "返回", "Назад", "戻る"),
+        w / 2.0,
+        back[1] + 5.0,
+        white,
+    );
 }
 
 impl Mode {
