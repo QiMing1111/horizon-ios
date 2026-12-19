@@ -1054,6 +1054,9 @@ impl Controls {
         if !world && !layout.keys[i].menu {
             return None;
         }
+        if !world && matches!(key, Key::Pad(_) | Key::Trigger(_)) {
+            return None;
+        }
         Some(i)
     }
 
@@ -1098,6 +1101,9 @@ impl Controls {
         layout: &Layout,
         out: &mut Vec<Out>,
     ) {
+        if !world && matches!(layout.keys[i].key, Key::Pad(_) | Key::Trigger(_)) {
+            return;
+        }
         match layout.keys[i].key {
             Key::Keys(keys) => out.push(Out::Keys(keys, true)),
             Key::Pad(button) => self.pulse.set(button, true),
@@ -1336,11 +1342,15 @@ impl Controls {
         let mut held = PadState::default();
         for f in &self.fingers {
             match f.role {
-                Role::Key(i) => match layout.keys.get(i).map(|k| k.key) {
-                    Some(Key::Pad(button)) => held.set(button, true),
-                    Some(Key::Trigger(t)) => held.triggers[t] = 1.0,
-                    _ => {}
-                },
+                Role::Key(i) => {
+                    if self.world {
+                        match layout.keys.get(i).map(|k| k.key) {
+                            Some(Key::Pad(button)) => held.set(button, true),
+                            Some(Key::Trigger(t)) => held.triggers[t] = 1.0,
+                            _ => {}
+                        }
+                    }
+                }
                 Role::Stick => {
                     let r = f64::from(layout.stick_radius);
                     let x = ((f.last[0] - f.start[0]) / r) as f32;
@@ -1619,19 +1629,10 @@ impl Game<'_> {
             return;
         };
         self.touch.load(size);
-        let Some(mut layout) = self.touch_layout() else {
+        let Some(layout) = self.touch_layout() else {
             return;
         };
-        if self.title.as_ref().is_some_and(|title| {
-            matches!(
-                title.mode,
-                horizon_client::title::Mode::Launcher | horizon_client::title::Mode::LauncherHelp
-            )
-        }) {
-            layout.keys.clear();
-            layout.escape = [0.0, 0.0, 0.0, 0.0];
-            layout.chat_keys.clear();
-        }
+        let layout = self.chrome_wheel_only(layout);
         let Some(window) = self.window.clone() else {
             return;
         };
@@ -1780,7 +1781,8 @@ impl Game<'_> {
         let atlas = &self.gui.atlas;
         let white = rgba(255, 255, 255, 230);
         let selected = rgba(90, 160, 255, 170);
-        let opacity = layout.opacity * horizon_client::ios_extras::opacity();
+        // 100% on the slider is 50% real opacity: buttons should never cover the view completely.
+        let opacity = layout.opacity * horizon_client::ios_extras::opacity() * 0.5;
         let fade = |a: u8| (f32::from(a) * opacity).round() as u8;
         batch.fill(atlas, 0.0, 0.0, fsize[0] / s, fsize[1] / s, rgba(0, 0, 0, 150));
         let stick = layout.stick_rect(fsize);
@@ -1822,14 +1824,14 @@ impl Game<'_> {
             let fill = if is_sel {
                 selected
             } else if b.bg != 0 {
-                with_alpha(b.bg, b.opacity)
+                with_alpha(b.bg, opacity * b.opacity)
             } else {
                 rgba(255, 255, 255, fade((50.0 * b.opacity) as u8))
             };
             if b.border > 0.0 {
                 let bw = b.border / s;
                 let bc = if b.border_color != 0 {
-                    with_alpha(b.border_color, b.opacity)
+                    with_alpha(b.border_color, opacity * b.opacity)
                 } else {
                     rgba(0, 0, 0, fade(235))
                 };
@@ -2515,6 +2517,21 @@ impl Game<'_> {
         }
     }
 
+    /// On the launcher's own pages only the scroll wheel buttons stay (the rest is chrome UI).
+    fn chrome_wheel_only(&self, mut layout: Layout) -> Layout {
+        if self.title.as_ref().is_some_and(|title| {
+            matches!(
+                title.mode,
+                horizon_client::title::Mode::Launcher | horizon_client::title::Mode::LauncherHelp
+            )
+        }) {
+            layout.keys.retain(|k| k.menu && matches!(k.key, Key::Wheel(_)));
+            layout.escape = [0.0, 0.0, 0.0, 0.0];
+            layout.chat_keys.clear();
+        }
+        layout
+    }
+
     /// The buttons and the stick over the HUD, while the fingers play the world.
     pub(super) fn draw_touch_controls(&mut self, batch: &mut HudBatch) {
         if !Controls::enabled() {
@@ -2537,20 +2554,12 @@ impl Game<'_> {
         if self.touch.editor.is_some() {
             return self.draw_touch_editor(batch);
         }
-        // The launcher home and its help page are chrome: no touch buttons there, but the
-        // virtual mouse pointer stays visible.
-        if self.title.as_ref().is_some_and(|title| {
-            matches!(
-                title.mode,
-                horizon_client::title::Mode::Launcher | horizon_client::title::Mode::LauncherHelp
-            )
-        }) {
-            self.draw_touch_pointer(batch);
-            return;
-        }
+        // The launcher home and its help page are chrome: only the scroll wheel buttons stay.
+        let layout = self.chrome_wheel_only(layout);
         let s = batch.scale;
         let atlas = &self.gui.atlas;
-        let opacity = layout.opacity * horizon_client::ios_extras::opacity();
+        // 100% on the slider is 50% real opacity: buttons should never cover the view completely.
+        let opacity = layout.opacity * horizon_client::ios_extras::opacity() * 0.5;
         let fade = |a: u8| (f32::from(a) * opacity).round() as u8;
         // Full strength at 100%: the opacity controls below only scale these down.
         let idle = rgba(42, 45, 52, fade(245));
@@ -2594,7 +2603,7 @@ impl Game<'_> {
                 } else if world {
                     key.ingame
                 } else {
-                    key.menu
+                    key.menu && !matches!(key.key, Key::Pad(_) | Key::Trigger(_))
                 };
                 if !visible {
                     continue;
@@ -2605,7 +2614,7 @@ impl Game<'_> {
                 let radius = key.radius * w.min(h);
                 let held = self.touch.key_held(i);
                 let fill = if key.bg != 0 {
-                    alpha(key.bg)
+                    with_alpha(key.bg, key.opacity * opacity)
                 } else {
                     let colour = if held { down } else { idle };
                     alpha(colour)
@@ -2613,7 +2622,7 @@ impl Game<'_> {
                 if key.border > 0.0 {
                     let bw = key.border / s;
                     let bc = if key.border_color != 0 {
-                        alpha(key.border_color)
+                        with_alpha(key.border_color, key.opacity * opacity)
                     } else {
                         alpha(edge)
                     };

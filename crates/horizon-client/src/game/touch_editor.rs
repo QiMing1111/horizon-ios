@@ -4,7 +4,7 @@
 //! The logic is plain data in and out, as in touch.rs: `Editor::touch` takes a finger in window
 //! pixels and returns the signals the game acts on; `touch.rs` draws it and saves the file.
 
-use super::touch::{ACTIONS, HudLayout, LAYOUTS, Placed, find_action};
+use super::touch::{ACTIONS, HudLayout, Key, LAYOUTS, Placed, find_action};
 use std::time::{Duration, Instant};
 use winit::event::TouchPhase;
 
@@ -517,7 +517,7 @@ fn new_button(action: usize) -> Placed {
         y: 0.5,
         size: 0.11,
         aspect: 1.0,
-        menu: false,
+        menu: matches!(ACTIONS[action].key, Key::Wheel(_)),
         label: None,
         opacity: 1.0,
         ingame: true,
