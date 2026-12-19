@@ -1466,19 +1466,27 @@ impl Game<'_> {
                 rgba(70, 70, 70, 250)
             };
             let label = match tool {
-                Tool::Layout => format!("Layout {}", editor.active + 1),
-                _ => label.to_owned(),
+                Tool::Add => tr4("Add", "添加", "Добавить", "追加"),
+                Tool::Remove => tr4("Remove", "删除", "Удалить", "削除"),
+                Tool::Smaller => tr4("Smaller", "缩小", "Меньше", "縮小"),
+                Tool::Bigger => tr4("Bigger", "放大", "Больше", "拡大"),
+                Tool::Layout => {
+                    let name = tr4("Layout", "布局", "Схема", "レイアウト");
+                    format!("{name} {}", editor.active + 1)
+                }
+                Tool::Reset => tr4("Reset", "重置", "Сброс", "リセット"),
+                Tool::Done => tr4("Done", "完成", "Готово", "完了"),
             };
             plate(batch, r, fill, &label);
         }
         let hint = if editor.picking {
-            "Tap a button to add it"
+            tr4("Tap a button to add it", "点击要添加的按钮", "Нажмите кнопку, чтобы добавить", "追加するボタンをタップ")
         } else {
             match editor.selected {
-                Some(Sel::Button(_)) => "Drag to move it; Remove, Smaller and Bigger change it",
-                Some(Sel::Stick) => "Drag to move the stick area; Smaller and Bigger resize it",
-                Some(Sel::Esc) => "Drag to move the Esc button; Smaller and Bigger resize it",
-                None => "Drag a button, the Esc button or the stick area to move it",
+                Some(Sel::Button(_)) => tr4("Tap Edit, Copy or Delete. Drag to move it.", "点击 Editar/Copy/Delete；拖动移动位置", "Изменить, копировать, удалить; перетащите для перемещения", "編集・コピー・削除。ドラッグで移動"),
+                Some(Sel::Stick) => tr4("Drag to move the stick area; Smaller and Bigger resize it", "拖动移动摇杆区；缩小/放大调整大小", "Перетащите зону стика; Меньше/Больше — размер", "スティック領域をドラッグで移動、縮小/拡大でサイズ変更"),
+                Some(Sel::Esc) => tr4("Drag to move the Esc button; Smaller and Bigger resize it", "拖动移动 Esc 按钮；缩小/放大调整大小", "Перетащите кнопку Esc; Меньше/Больше — размер", "Esc ボタンをドラッグで移動、縮小/拡大でサイズ変更"),
+                None => tr4("Drag a button, the Esc button or the stick area to move it", "拖动按钮、Esc 按钮或摇杆区来移动", "Перетащите кнопку, Esc или зону стика", "ボタン・Esc・スティック領域をドラッグで移動"),
             }
         };
         let tw = HudBatch::text_width(atlas, hint);
@@ -1504,11 +1512,11 @@ impl Game<'_> {
         {
             for &(action, r) in &super::touch_editor::context_menu(fsize) {
                 let (label, fill) = match action {
-                    Ctx::Edit => ("Edit", rgba(70, 70, 70, 240)),
-                    Ctx::Copy => ("Copy", rgba(70, 70, 70, 240)),
-                    Ctx::Delete => ("Delete", rgba(125, 50, 50, 240)),
+                    Ctx::Edit => (tr4("Edit", "修改", "Изменить", "編集"), rgba(70, 70, 70, 240)),
+                    Ctx::Copy => (tr4("Copy", "复制", "Копировать", "コピー"), rgba(70, 70, 70, 240)),
+                    Ctx::Delete => (tr4("Delete", "删除", "Удалить", "削除"), rgba(125, 50, 50, 240)),
                 };
-                plate(batch, r, fill, label);
+                plate(batch, r, fill, &label);
             }
         }
         // The floating, draggable property inspector.
@@ -1534,11 +1542,11 @@ impl Game<'_> {
             batch.text(atlas, &title, title_x, hy + (hh - 8.0) / 2.0, white, true);
             plate(batch, pg.close, rgba(125, 50, 50, 240), "X");
             plate(batch, pg.confirm, rgba(50, 130, 70, 240), "OK");
-            let name = format!("Name: {label}");
+            let name = format!("{}: {label}", tr4("Name", "名称", "Имя", "名前"));
             plate(batch, pg.name, rgba(58, 62, 70, 235), &name);
             // Opacity row: caption, track, filled part and knob.
             let [sx, sy, sw, sh] = pg.slider.map(|v| v / s);
-            let caption = format!("Opacity: {:.0}%", b.opacity * 100.0);
+            let caption = format!("{}: {:.0}%", tr4("Opacity", "不透明度", "Прозрачность", "不透明度"), b.opacity * 100.0);
             batch.text(atlas, &caption, sx, sy - 11.0, rgba(255, 255, 255, 220), true);
             batch.fill(atlas, sx, sy, sw, sh, rgba(255, 255, 255, 55));
             let fill_w = sw * b.opacity;
@@ -1565,18 +1573,18 @@ impl Game<'_> {
                 let (label, fill) = if active == Some(vis) {
                     (
                         match vis {
-                            Vis::Always => "Always",
-                            Vis::InGame => "In game",
-                            Vis::InMenu => "In menu",
+                            Vis::Always => tr4("Always", "始终", "Всегда", "常に"),
+                            Vis::InGame => tr4("In game", "游戏内", "В игре", "ゲーム内"),
+                            Vis::InMenu => tr4("In menu", "菜单内", "В меню", "メニュー内"),
                         },
                         rgba(70, 118, 190, 245),
                     )
                 } else {
                     (
                         match vis {
-                            Vis::Always => "Always",
-                            Vis::InGame => "In game",
-                            Vis::InMenu => "In menu",
+                            Vis::Always => tr4("Always", "始终", "Всегда", "常に"),
+                            Vis::InGame => tr4("In game", "游戏内", "В игре", "ゲーム内"),
+                            Vis::InMenu => tr4("In menu", "菜单内", "В меню", "メニュー内"),
                         },
                         rgba(58, 62, 70, 230),
                     )
@@ -1599,11 +1607,13 @@ impl Game<'_> {
             for v in &mut batch.vertices[start..] {
                 v.pos = [lx + v.pos[0] * fit, ly + v.pos[1] * fit];
             }
-            let hint = "Type the button's name, then Save";
+            let hint = tr4("Type the button's name, then Save", "输入按钮名称后点保存", "Введите имя кнопки и нажмите Сохранить", "ボタン名を入力して保存");
             let hw = HudBatch::text_width(atlas, hint);
-            batch.text(atlas, hint, fx + (fw - hw) / 2.0, fy - 14.0, rgba(255, 255, 255, 200), true);
-            plate(batch, cancel, rgba(120, 50, 50, 240), "Cancel");
-            plate(batch, save, rgba(50, 130, 70, 240), "Save");
+            batch.text(atlas, &hint, fx + (fw - hw) / 2.0, fy - 14.0, rgba(255, 255, 255, 200), true);
+            let cancel_label = tr4("Cancel", "取消", "Отмена", "キャンセル");
+            let save_label = tr4("Save", "保存", "Сохранить", "保存");
+            plate(batch, cancel, rgba(120, 50, 50, 240), &cancel_label);
+            plate(batch, save, rgba(50, 130, 70, 240), &save_label);
         }
     }
 
@@ -1807,6 +1817,19 @@ impl Game<'_> {
                 );
             }
         }
+    }
+}
+
+fn tr4(en: &str, zh: &str, ru: &str, ja: &str) -> String {
+    let code = crate::lang::code();
+    if code.starts_with("zh") {
+        zh.to_owned()
+    } else if code.starts_with("ru") {
+        ru.to_owned()
+    } else if code.starts_with("ja") {
+        ja.to_owned()
+    } else {
+        en.to_owned()
     }
 }
 
