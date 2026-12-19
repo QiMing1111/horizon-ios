@@ -1608,7 +1608,7 @@ impl Game<'_> {
                 v.pos = [lx + v.pos[0] * fit, ly + v.pos[1] * fit];
             }
             let hint = tr4("Type the button's name, then Save", "输入按钮名称后点保存", "Введите имя кнопки и нажмите Сохранить", "ボタン名を入力して保存");
-            let hw = HudBatch::text_width(atlas, hint);
+            let hw = HudBatch::text_width(atlas, &hint);
             batch.text(atlas, &hint, fx + (fw - hw) / 2.0, fy - 14.0, rgba(255, 255, 255, 200), true);
             let cancel_label = tr4("Cancel", "取消", "Отмена", "キャンセル");
             let save_label = tr4("Save", "保存", "Сохранить", "保存");
