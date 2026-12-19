@@ -847,7 +847,8 @@ impl Title {
             return;
         };
         let count = match panel {
-            LauncherPanel::Mods { rows, .. } | LauncherPanel::Logs { rows, .. } => rows.len(),
+            LauncherPanel::Mods { rows, .. } => rows.len(),
+            LauncherPanel::Logs { rows, .. } => rows.len(),
         };
         let g = panel_rects(w, h, count, self.launcher_page);
         batch.fill(atlas, 0.0, 0.0, w, h, rgba(0, 0, 0, 160));
@@ -3781,7 +3782,8 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
     /// A click on the launcher's overlay panel; `None` when no panel is open.
     fn panel_click(&mut self, x: f32, y: f32, (w, h): (f32, f32)) -> Option<(Action, bool)> {
         let count = match self.launcher_panel.as_ref()? {
-            LauncherPanel::Mods { rows, .. } | LauncherPanel::Logs { rows, .. } => rows.len(),
+            LauncherPanel::Mods { rows, .. } => rows.len(),
+            LauncherPanel::Logs { rows, .. } => rows.len(),
         };
         let g = panel_rects(w, h, count, self.launcher_page);
         if l_inside(g.close, (x, y)) || !l_inside(g.panel, (x, y)) {
@@ -3874,7 +3876,6 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
             }
             let r = launcher_rects(w, h);
             if matches!(self.mode, Mode::LauncherHelp) {
-                let m = (w * 0.08).clamp(10.0, 34.0);
                 let ph = h * 0.68;
                 let py = h * 0.14;
                 if l_inside([w / 2.0 - 50.0, py + ph - 24.0, 100.0, 18.0], (x, y)) {
