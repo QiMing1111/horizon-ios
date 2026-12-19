@@ -1489,9 +1489,9 @@ impl Game<'_> {
                 None => tr4("Drag a button, the Esc button or the stick area to move it", "拖动按钮、Esc 按钮或摇杆区来移动", "Перетащите кнопку, Esc или зону стика", "ボタン・Esc・スティック領域をドラッグで移動"),
             }
         };
-        let tw = HudBatch::text_width(atlas, hint);
+        let tw = HudBatch::text_width(atlas, &hint);
         let hy = super::touch_editor::toolbar_bottom(fsize) / s + 4.0;
-        batch.text(atlas, hint, (fsize[0] / s - tw) / 2.0, hy, white, true);
+        batch.text(atlas, &hint, (fsize[0] / s - tw) / 2.0, hy, white, true);
         if editor.picking {
             let (panel, tiles) = super::touch_editor::picker(fsize, &layout.buttons);
             let [px, py, pw, ph] = panel.map(|v| v / s);
@@ -1589,7 +1589,7 @@ impl Game<'_> {
                         rgba(58, 62, 70, 230),
                     )
                 };
-                plate(batch, r, fill, label);
+                plate(batch, r, fill, &label);
             }
         }
         if let Some(rename) = &editor.renaming {
