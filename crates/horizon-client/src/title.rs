@@ -754,6 +754,19 @@ fn l_text_center(batch: &mut HudBatch, atlas: &HudAtlas, text: &str, cx: f32, y:
     batch.text(atlas, text, cx - tw / 2.0, y, color, true);
 }
 
+fn ft(en: &str, zh: &str, ru: &str, ja: &str) -> String {
+    let code = crate::lang::code();
+    if code.starts_with("zh") {
+        zh.to_owned()
+    } else if code.starts_with("ru") {
+        ru.to_owned()
+    } else if code.starts_with("ja") {
+        ja.to_owned()
+    } else {
+        en.to_owned()
+    }
+}
+
 fn draw_launcher(atlas: &HudAtlas, batch: &mut HudBatch, w: f32, h: f32) {
     crate::ui::menu_background(batch, atlas, 0.0, 0.0, w, h, false);
     batch.fill(atlas, 0.0, 0.0, w, h, rgba(10, 12, 16, 175));
@@ -766,7 +779,7 @@ fn draw_launcher(atlas: &HudAtlas, batch: &mut HudBatch, w: f32, h: f32) {
     batch.text(atlas, "FERRITE STUDIO", 8.0, 7.0, orange, true);
     let langs = "简体中文 / English / Русский / 日本語";
     let lw = HudBatch::text_width(atlas, langs);
-    batch.text(atlas, langs, w - 32.0 - lw, 8.0, dim, true);
+    batch.text(atlas, langs, (w - 52.0 - lw).max(120.0), 8.0, dim, true);
     l_panel(batch, atlas, r.help, rgba(30, 34, 42, 235), rgba(255, 255, 255, 80));
     l_text_center(batch, atlas, "?", r.help[0] + r.help[2] / 2.0, r.help[1] + 4.0, white);
     // Main card.
@@ -778,30 +791,38 @@ fn draw_launcher(atlas: &HudAtlas, batch: &mut HudBatch, w: f32, h: f32) {
     // Account block.
     batch.fill(atlas, x, y, 24.0, 30.0, rgba(54, 60, 72, 245));
     l_text_center(batch, atlas, "人", x + 12.0, y + 10.0, white);
-    batch.text(atlas, "离线账号 / 离线模式", x + 30.0, y + 3.0, white, true);
+    let acct = ft("Offline account / offline mode", "离线账号 / 离线模式", "Офлайн-аккаунт / офлайн-режим", "オフラインアカウント / オフラインモード");
+    batch.text(atlas, &acct, x + 30.0, y + 3.0, white, true);
     batch.text(atlas, "Minecraft Java 26.3", x + 30.0, y + 17.0, dim, true);
     // Status pills.
     let px = x + inner_w - 130.0;
     batch.fill(atlas, px, y + 2.0, 58.0, 13.0, blue);
-    l_text_center(batch, atlas, "引擎就绪", px + 29.0, y + 5.0, white);
+    l_text_center(batch, atlas, &ft("Engine ready", "引擎就绪", "Движок готов", "エンジン準備完了"), px + 29.0, y + 5.0, white);
     batch.fill(atlas, px + 64.0, y + 2.0, 62.0, 13.0, blue);
-    l_text_center(batch, atlas, "资源就绪", px + 95.0, y + 5.0, white);
-    batch.text(atlas, "默认档案", px + 6.0, y + 19.0, dim, true);
+    l_text_center(batch, atlas, &ft("Resources ready", "资源就绪", "Ресурсы готовы", "リソース準備完了"), px + 95.0, y + 5.0, white);
+    batch.text(atlas, &ft("Default profile", "默认档案", "Профиль по умолчанию", "デフォルトプロファイル"), px + 6.0, y + 19.0, dim, true);
     // Big orange play button.
     let p = r.play;
     batch.fill(atlas, p[0] - 1.0, p[1] - 1.0, p[2] + 2.0, p[3] + 2.0, rgba(255, 170, 90, 160));
     batch.fill(atlas, p[0], p[1], p[2], p[3], orange);
     batch.fill(atlas, p[0] + 1.0, p[1] + 1.0, p[2] - 2.0, p[3] - 2.0, rgba(246, 150, 70, 255));
-    l_text_center(batch, atlas, "进入 Minecraft", p[0] + p[2] / 2.0, p[1] + 9.0, white);
+    l_text_center(batch, atlas, &ft("Enter Minecraft", "进入 Minecraft", "Войти в Minecraft", "Minecraft を開始"), p[0] + p[2] / 2.0, p[1] + 9.0, white);
     // Feature cards.
-    for (_, c, title, sub) in r.cards {
+    for (id, c, _, _) in r.cards {
         l_panel(batch, atlas, c, rgba(35, 39, 47, 235), rgba(255, 255, 255, 40));
-        batch.fill(atlas, c[0] + 5.0, c[1] + 6.0, 15.0, 15.0, rgba(62, 68, 82, 240));
-        batch.fill(atlas, c[0] + 8.0, c[1] + 9.0, 9.0, 9.0, rgba(240, 138, 60, 230));
-        batch.text(atlas, title, c[0] + 25.0, c[1] + 6.0, white, true);
-        batch.text(atlas, sub, c[0] + 25.0, c[1] + 18.0, dim, true);
+        batch.fill(atlas, c[0] + 5.0, c[1] + 10.0, 14.0, 14.0, rgba(62, 68, 82, 240));
+        batch.fill(atlas, c[0] + 8.0, c[1] + 13.0, 8.0, 8.0, rgba(240, 138, 60, 230));
+        let title = match id {
+            1 => ft("Touch Studio", "触控工坊", "Touch Studio", "タッチスタジオ"),
+            2 => ft("Mod Menu", "模组菜单", "Моды", "MODメニュー"),
+            3 => ft("Export Logs", "导出日志", "Экспорт логов", "ログ書き出し"),
+            4 => ft("Settings", "设置中心", "Настройки", "設定"),
+            5 => ft("Extra Settings", "额外设置", "Доп. настройки", "拡張設定"),
+            _ => ft("About & Help", "关于与帮助", "О проекте и справка", "情報とヘルプ"),
+        };
+        batch.text(atlas, &title, c[0] + 25.0, c[1] + (c[3] - 8.0) / 2.0, white, true);
     }
-    l_text_center(batch, atlas, "进入 Minecraft 后打开原版 Java 主菜单", w / 2.0, h - 14.0, dim);
+    l_text_center(batch, atlas, &ft("Enter Minecraft to open the classic Java main menu", "进入 Minecraft 后打开原版 Java 主菜单", "Войдите в Minecraft, чтобы открыть классическое меню Java", "Minecraft を開始するとクラシック Java メインメニューが開きます"), w / 2.0, h - 14.0, dim);
 }
 
 fn draw_launcher_help(atlas: &HudAtlas, batch: &mut HudBatch, w: f32, h: f32) {

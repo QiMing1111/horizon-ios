@@ -1623,6 +1623,15 @@ impl Game<'_> {
             return;
         };
         self.touch.load(size);
+        // The launcher home and its help page are chrome: no touch buttons or pointer there.
+        if let Some(title) = &self.title
+            && matches!(
+                title.mode,
+                horizon_client::title::Mode::Launcher | horizon_client::title::Mode::LauncherHelp
+            )
+        {
+            return;
+        }
         let Some(layout) = self.touch_layout() else {
             return;
         };
