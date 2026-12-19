@@ -372,6 +372,9 @@ pub enum Action {
     Quit,
     /// Extra Settings (Horizon-iOS), the iOS port's own Options page.
     IosExtras,
+    ModMenu,
+    ExportLogs,
+    ToggleMod(usize),
     Options,
     Accessibility,
     Language,
@@ -403,6 +406,32 @@ pub enum Action {
         selected: Vec<String>,
     },
 }
+/// One mod row in the launcher's Mod Menu panel.
+#[derive(Clone, Debug)]
+pub struct ModRow {
+    pub title: String,
+    pub description: String,
+    pub problem: Option<String>,
+    pub on: bool,
+    pub dev: bool,
+    pub native: bool,
+}
+
+/// One log file row in the launcher's Export Logs panel.
+#[derive(Clone, Debug)]
+pub struct LogRow {
+    pub name: String,
+    pub path: String,
+    pub size: u64,
+}
+
+/// The launcher's overlay panel.
+#[derive(Clone, Debug)]
+pub enum LauncherPanel {
+    Mods { rows: Vec<ModRow>, dir: String },
+    Logs { rows: Vec<LogRow>, tail: String },
+}
+
 pub struct Title {
     pub mode: Mode,
     /// Direct Connection's address, synchronized with `options.txt`'s `lastServer`.
@@ -470,6 +499,10 @@ pub struct Title {
     preparing: bool,
     /// The confirm screen's Back: the Data Packs screen reopens.
     reopen_data_packs: bool,
+    /// The launcher's overlay panel (Mod Menu / Export Logs).
+    launcher_panel: Option<LauncherPanel>,
+    /// The page of that panel's list.
+    launcher_page: usize,
 }
 pub(crate) struct Button {
     x: f32,
@@ -767,6 +800,177 @@ fn ft(en: &str, zh: &str, ru: &str, ja: &str) -> String {
     }
 }
 
+struct PanelRects {
+    panel: [f32; 4],
+    header: [f32; 4],
+    close: [f32; 4],
+    prev: [f32; 4],
+    next: [f32; 4],
+    footer: [f32; 4],
+    rows: Vec<[f32; 4]>,
+    start: usize,
+    page: usize,
+    pages: usize,
+}
+
+fn panel_rects(w: f32, h: f32, count: usize, page: usize) -> PanelRects {
+    let pw = (w * 0.86).min(640.0);
+    let ph = (h * 0.86).min(440.0);
+    let px = (w - pw) / 2.0;
+    let py = (h - ph) / 2.0;
+    let panel = [px, py, pw, ph];
+    let header = [px, py, pw, 32.0];
+    let close = [px + pw - 32.0, py + 3.0, 26.0, 26.0];
+    let footer_h = 30.0;
+    let row_h = 30.0;
+    let top = py + 32.0 + 6.0;
+    let avail = (ph - 32.0 - footer_h - 12.0).max(row_h);
+    let per = ((avail / row_h).floor() as usize).max(1);
+    let pages = count.div_ceil(per).max(1);
+    let page = page.min(pages - 1);
+    let start = page * per;
+    let shown = count.saturating_sub(start).min(per);
+    let rows = (0..shown)
+        .map(|i| [px + 8.0, top + i as f32 * row_h, pw - 16.0, row_h - 2.0])
+        .collect();
+    let fy = py + ph - footer_h + 2.0;
+    let prev = [px + 8.0, fy, 70.0, 24.0];
+    let next = [px + pw - 78.0, fy, 70.0, 24.0];
+    let footer = [px + 84.0, fy, pw - 168.0, 24.0];
+    PanelRects { panel, header, close, prev, next, footer, rows, start, page, pages }
+}
+
+impl Title {
+    /// The overlay panel: Mod Menu or Export Logs.
+    fn draw_launcher_panel(&self, atlas: &HudAtlas, batch: &mut HudBatch, w: f32, h: f32) {
+        let Some(panel) = &self.launcher_panel else {
+            return;
+        };
+        let count = match panel {
+            LauncherPanel::Mods { rows, .. } | LauncherPanel::Logs { rows, .. } => rows.len(),
+        };
+        let g = panel_rects(w, h, count, self.launcher_page);
+        batch.fill(atlas, 0.0, 0.0, w, h, rgba(0, 0, 0, 160));
+        l_panel(batch, atlas, g.panel, rgba(20, 23, 29, 248), rgba(255, 255, 255, 80));
+        let white = rgba(245, 245, 248, 255);
+        let dim = rgba(175, 180, 190, 235);
+        let orange = rgba(240, 138, 60, 255);
+        let title = match panel {
+            LauncherPanel::Mods { .. } => ft("Mod Menu", "模组菜单", "Моды", "MODメニュー"),
+            LauncherPanel::Logs { .. } => ft("Export Logs", "导出日志", "Экспорт логов", "ログ書き出し"),
+        };
+        batch.text(atlas, &title, g.header[0] + 10.0, g.header[1] + 11.0, orange, true);
+        l_panel(batch, atlas, g.close, rgba(125, 50, 50, 240), rgba(255, 255, 255, 70));
+        l_text_center(batch, atlas, "X", g.close[0] + g.close[2] / 2.0, g.close[1] + 6.0, white);
+        match panel {
+            LauncherPanel::Mods { rows, dir } => {
+                if rows.is_empty() {
+                    let t = ft(
+                        "No mods installed. Put .hmod files in:",
+                        "没有安装模组。把 .hmod 文件放入：",
+                        "Моды не установлены. Положите .hmod-файлы в:",
+                        "MOD がありません。.hmod ファイルを入れてください:",
+                    );
+                    batch.text(atlas, &t, g.panel[0] + 12.0, g.panel[1] + 58.0, dim, true);
+                    batch.text(atlas, dir, g.panel[0] + 12.0, g.panel[1] + 74.0, white, true);
+                }
+                for (i, r) in g.rows.iter().enumerate() {
+                    let Some(m) = rows.get(g.start + i) else {
+                        continue;
+                    };
+                    batch.fill(atlas, r[0], r[1], r[2], r[3], rgba(34, 38, 46, 235));
+                    batch.text(atlas, &m.title, r[0] + 8.0, r[1] + 4.0, white, true);
+                    let sub = m.problem.clone().unwrap_or_else(|| m.description.clone());
+                    if !sub.is_empty() {
+                        let color = if m.problem.is_some() {
+                            rgba(235, 130, 120, 235)
+                        } else {
+                            dim
+                        };
+                        batch.text(atlas, &sub, r[0] + 8.0, r[1] + 16.0, color, true);
+                    }
+                    let tb = [r[0] + r[2] - 46.0, r[1] + 6.0, 36.0, 16.0];
+                    let fill = if m.on {
+                        rgba(70, 150, 90, 240)
+                    } else {
+                        rgba(70, 74, 84, 240)
+                    };
+                    batch.fill(atlas, tb[0], tb[1], tb[2], tb[3], fill);
+                    l_text_center(
+                        batch,
+                        atlas,
+                        if m.on { "ON" } else { "OFF" },
+                        tb[0] + tb[2] / 2.0,
+                        tb[1] + 4.0,
+                        white,
+                    );
+                }
+                if !rows.is_empty() {
+                    let note = ft(
+                        "Tap a mod to toggle it (restart to apply).",
+                        "点模组可开关（重启后生效）。",
+                        "Нажмите на мод, чтобы включить или выключить (после перезапуска).",
+                        "MOD をタップで切替（再起動後に適用）。",
+                    );
+                    l_text_center(
+                        batch,
+                        atlas,
+                        &note,
+                        g.footer[0] + g.footer[2] / 2.0,
+                        g.footer[1] + 6.0,
+                        dim,
+                    );
+                }
+            }
+            LauncherPanel::Logs { rows, tail } => {
+                if rows.is_empty() {
+                    let t = ft("No logs yet.", "还没有日志。", "Логов пока нет.", "ログがありません。");
+                    batch.text(atlas, &t, g.panel[0] + 12.0, g.panel[1] + 58.0, dim, true);
+                }
+                for (i, r) in g.rows.iter().enumerate() {
+                    let Some(l) = rows.get(g.start + i) else {
+                        continue;
+                    };
+                    batch.fill(atlas, r[0], r[1], r[2], r[3], rgba(34, 38, 46, 235));
+                    batch.text(atlas, &l.name, r[0] + 8.0, r[1] + 4.0, white, true);
+                    batch.text(atlas, &l.path, r[0] + 8.0, r[1] + 16.0, dim, true);
+                    l_text_center(
+                        batch,
+                        atlas,
+                        &ft("Copy", "复制", "Копировать", "コピー"),
+                        r[0] + r[2] - 34.0,
+                        r[1] + 8.0,
+                        orange,
+                    );
+                }
+                if !tail.is_empty() {
+                    l_text_center(
+                        batch,
+                        atlas,
+                        &ft(
+                            "Copy last lines",
+                            "复制最近日志",
+                            "Копировать последние строки",
+                            "最近のログをコピー",
+                        ),
+                        g.footer[0] + g.footer[2] / 2.0,
+                        g.footer[1] + 6.0,
+                        white,
+                    );
+                }
+            }
+        }
+        if g.pages > 1 {
+            l_panel(batch, atlas, g.prev, rgba(60, 64, 74, 240), rgba(255, 255, 255, 60));
+            l_text_center(batch, atlas, "<", g.prev[0] + g.prev[2] / 2.0, g.prev[1] + 6.0, white);
+            l_panel(batch, atlas, g.next, rgba(60, 64, 74, 240), rgba(255, 255, 255, 60));
+            l_text_center(batch, atlas, ">", g.next[0] + g.next[2] / 2.0, g.next[1] + 6.0, white);
+            let info = format!("{} / {}", g.page + 1, g.pages);
+            l_text_center(batch, atlas, &info, g.panel[0] + g.panel[2] / 2.0, g.panel[1] + g.panel[3] - 22.0, white);
+        }
+    }
+}
+
 fn draw_launcher(atlas: &HudAtlas, batch: &mut HudBatch, w: f32, h: f32) {
     crate::ui::menu_background(batch, atlas, 0.0, 0.0, w, h, false);
     batch.fill(atlas, 0.0, 0.0, w, h, rgba(10, 12, 16, 175));
@@ -939,6 +1143,22 @@ impl Mode {
 
 impl Title {
     /// Names the player for the `<NAME> IS YOU` splash; `name` is only asked for when that splash was rolled.
+    /// Opens the Mod Menu panel over the launcher.
+    pub fn open_mod_menu(&mut self, rows: Vec<ModRow>, dir: String) {
+        self.launcher_panel = Some(LauncherPanel::Mods { rows, dir });
+        self.launcher_page = 0;
+    }
+    /// Replaces the mod rows (after a toggle).
+    pub fn update_mod_rows(&mut self, rows: Vec<ModRow>) {
+        if let Some(LauncherPanel::Mods { rows: slot, .. }) = &mut self.launcher_panel {
+            *slot = rows;
+        }
+    }
+    /// Opens the Export Logs panel over the launcher.
+    pub fn open_export_logs(&mut self, rows: Vec<LogRow>, tail: String) {
+        self.launcher_panel = Some(LauncherPanel::Logs { rows, tail });
+        self.launcher_page = 0;
+    }
     pub fn with_user(mut self, name: impl FnOnce() -> String) -> Self {
         if self.splash_you {
             self.splash = Some(format!("{} IS YOU", name().to_uppercase()));
@@ -991,6 +1211,8 @@ impl Title {
             restore_after_backup: false,
             optimize: None,
             erase_check: Cell::new([0.0; 4]),
+            launcher_panel: None,
+            launcher_page: 0,
             open_request: None,
             toast: None,
             icons: RefCell::new(std::collections::HashMap::new()),
@@ -2673,7 +2895,10 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
             crate::widgets::begin_screen(|| info);
         }
         match &self.mode {
-            Mode::Launcher => draw_launcher(atlas, batch, w, h),
+            Mode::Launcher => {
+                draw_launcher(atlas, batch, w, h);
+                self.draw_launcher_panel(atlas, batch, w, h);
+            }
             Mode::LauncherHelp => draw_launcher_help(atlas, batch, w, h),
             Mode::Main => {
                 draw_logo(atlas, batch, w);
@@ -3553,6 +3778,56 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
 
     /// The action and whether to play `AbstractWidget.playButtonClickSound`.
     /// Navigation buttons can return `Action::None` while still sounding.
+    /// A click on the launcher's overlay panel; `None` when no panel is open.
+    fn panel_click(&mut self, x: f32, y: f32, (w, h): (f32, f32)) -> Option<(Action, bool)> {
+        let count = match self.launcher_panel.as_ref()? {
+            LauncherPanel::Mods { rows, .. } | LauncherPanel::Logs { rows, .. } => rows.len(),
+        };
+        let g = panel_rects(w, h, count, self.launcher_page);
+        if l_inside(g.close, (x, y)) || !l_inside(g.panel, (x, y)) {
+            self.launcher_panel = None;
+            return Some((Action::None, true));
+        }
+        if g.pages > 1 {
+            if l_inside(g.prev, (x, y)) {
+                self.launcher_page = self.launcher_page.saturating_sub(1);
+                return Some((Action::None, true));
+            }
+            if l_inside(g.next, (x, y)) {
+                self.launcher_page = (self.launcher_page + 1).min(g.pages - 1);
+                return Some((Action::None, true));
+            }
+        }
+        if l_inside(g.footer, (x, y))
+            && let Some(LauncherPanel::Logs { tail, .. }) = self.launcher_panel.as_ref()
+        {
+            let tail = tail.clone();
+            return Some((Action::CopyText(tail), true));
+        }
+        for (i, r) in g.rows.iter().enumerate() {
+            if !l_inside(*r, (x, y)) {
+                continue;
+            }
+            match self.launcher_panel.as_ref() {
+                Some(LauncherPanel::Mods { rows, .. }) => {
+                    if let Some(m) = rows.get(g.start + i)
+                        && !m.dev
+                    {
+                        return Some((Action::ToggleMod(g.start + i), true));
+                    }
+                }
+                Some(LauncherPanel::Logs { rows, .. }) => {
+                    if let Some(l) = rows.get(g.start + i) {
+                        return Some((Action::CopyText(l.path.clone()), true));
+                    }
+                }
+                None => {}
+            }
+            return Some((Action::None, true));
+        }
+        Some((Action::None, true))
+    }
+
     pub fn click(&mut self, x: f32, y: f32, size: (f32, f32)) -> (Action, bool) {
         self.remember_direct_address();
         // The game rules take the press in `press_rules`, which has the atlas.
@@ -3592,6 +3867,11 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
             }
         }
         if matches!(self.mode, Mode::Launcher | Mode::LauncherHelp) {
+            if matches!(self.mode, Mode::Launcher)
+                && let Some(action) = self.panel_click(x, y, (w, h))
+            {
+                return action;
+            }
             let r = launcher_rects(w, h);
             if matches!(self.mode, Mode::LauncherHelp) {
                 let m = (w * 0.08).clamp(10.0, 34.0);
@@ -3615,6 +3895,8 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
                 if l_inside(rect, (x, y)) {
                     return match id {
                         1 => (Action::Quit, true),
+                        2 => (Action::ModMenu, true),
+                        3 => (Action::ExportLogs, true),
                         4 => (Action::Options, true),
                         5 => (Action::IosExtras, true),
                         6 => {

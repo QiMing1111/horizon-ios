@@ -119,31 +119,91 @@ pub fn keep_awake() -> bool {
     KEEP_AWAKE.load(Relaxed)
 }
 
-fn on_off(on: bool) -> &'static str {
-    if on { "ON" } else { "OFF" }
+fn t4(en: &str, zh: &str, ru: &str, ja: &str) -> String {
+    let code = crate::lang::code();
+    if code.starts_with("zh") {
+        zh.to_owned()
+    } else if code.starts_with("ru") {
+        ru.to_owned()
+    } else if code.starts_with("ja") {
+        ja.to_owned()
+    } else {
+        en.to_owned()
+    }
+}
+
+fn on_off(on: bool) -> String {
+    if on {
+        t4("ON", "开", "ВКЛ", "オン")
+    } else {
+        t4("OFF", "关", "ВЫКЛ", "オフ")
+    }
 }
 
 /// The button's label.
 pub fn label(item: Item) -> String {
     load();
     match item {
-        Item::SafeArea => format!("Safe Area: {}", on_off(SAFE_AREA.load(Relaxed))),
-        Item::Opacity => format!("Button Opacity: {}%", OPACITY.load(Relaxed)),
-        Item::LookSpeed => format!("Touch Look Speed: {}%", LOOK_SPEED.load(Relaxed)),
-        Item::MouseSpeed => format!("Mouse Sensitivity: {}%", MOUSE_SPEED.load(Relaxed)),
-        Item::KeepAwake => format!("Keep Screen On: {}", on_off(KEEP_AWAKE.load(Relaxed))),
+        Item::SafeArea => format!(
+            "{}: {}",
+            t4("Safe Area", "安全区", "Безопасная зона", "セーフエリア"),
+            on_off(SAFE_AREA.load(Relaxed))
+        ),
+        Item::Opacity => format!(
+            "{}: {}%",
+            t4("Button Opacity", "按钮不透明度", "Прозрачность кнопок", "ボタン不透明度"),
+            OPACITY.load(Relaxed)
+        ),
+        Item::LookSpeed => format!(
+            "{}: {}%",
+            t4("Touch Look Speed", "触控视角灵敏度", "Скорость обзора касанием", "タッチ視点速度"),
+            LOOK_SPEED.load(Relaxed)
+        ),
+        Item::MouseSpeed => format!(
+            "{}: {}%",
+            t4("Mouse Sensitivity", "鼠标灵敏度", "Чувствительность мыши", "マウス感度"),
+            MOUSE_SPEED.load(Relaxed)
+        ),
+        Item::KeepAwake => format!(
+            "{}: {}",
+            t4("Keep Screen On", "屏幕常亮", "Не выключать экран", "画面を常時オン"),
+            on_off(KEEP_AWAKE.load(Relaxed))
+        ),
     }
 }
 
 /// What the setting does, under the buttons while one is hovered or last tapped.
-pub fn help(item: Item) -> &'static str {
-    match item {
-        Item::SafeArea => "Keeps the HUD and menus clear of the Dynamic Island and home bar.",
-        Item::Opacity => "How see-through the touch buttons are.",
-        Item::LookSpeed => "How far a finger turns the view.",
-        Item::MouseSpeed => "How far the virtual mouse moves and turns the view.",
-        Item::KeepAwake => "The screen doesn't dim or lock while Horizon is open.",
-    }
+pub fn help(item: Item) -> String {
+    t4(
+        match item {
+            Item::SafeArea => "Keeps the HUD and menus clear of the Dynamic Island and home bar.",
+            Item::Opacity => "How see-through the touch buttons are.",
+            Item::LookSpeed => "How far a finger turns the view.",
+            Item::MouseSpeed => "How far the virtual mouse moves and turns the view.",
+            Item::KeepAwake => "The screen doesn't dim or lock while Horizon is open.",
+        },
+        match item {
+            Item::SafeArea => "让 HUD 和菜单避开灵动岛与底部横条。",
+            Item::Opacity => "触控按钮的透明程度。",
+            Item::LookSpeed => "手指滑动转视角的幅度。",
+            Item::MouseSpeed => "虚拟鼠标的移动和转视角幅度。",
+            Item::KeepAwake => "Horizon 开着时屏幕不会变暗或锁定。",
+        },
+        match item {
+            Item::SafeArea => "Держит HUD и меню в стороне от Dynamic Island и полосы «Домой».",
+            Item::Opacity => "Насколько прозрачны сенсорные кнопки.",
+            Item::LookSpeed => "Насколько сильно палец поворачивает обзор.",
+            Item::MouseSpeed => "Насколько далеко движется виртуальная мышь и поворачивает обзор.",
+            Item::KeepAwake => "Экран не затемняется и не блокируется, пока открыт Horizon.",
+        },
+        match item {
+            Item::SafeArea => "HUD とメニューをダイナミックアイランドとホームバーから避けます。",
+            Item::Opacity => "タッチボタンの透過度。",
+            Item::LookSpeed => "指で視点を回す量。",
+            Item::MouseSpeed => "仮想マウスの移動量と視点回転量。",
+            Item::KeepAwake => "Horizon を開いている間、画面を暗くしたりロックしません。",
+        },
+    )
 }
 
 fn next(list: &[u32], now: u32, back: bool) -> u32 {

@@ -867,7 +867,23 @@ impl Editor {
         let layout = self.current_mut();
         match (drag, selected) {
             (Drag::Move, Some(Sel::Button(i))) => {
-                let (x, y) = ((at[0] + offset[0]) / w, (at[1] + offset[1]) / h);
+                let (mut x, mut y) = ((at[0] + offset[0]) / w, (at[1] + offset[1]) / h);
+                // Snap to the screen's centre and to the other buttons' centres.
+                let snap = 0.012;
+                let mut xs: Vec<f32> = vec![0.5];
+                let mut ys: Vec<f32> = vec![0.5];
+                for (j, b) in layout.buttons.iter().enumerate() {
+                    if j != i {
+                        xs.push(b.x);
+                        ys.push(b.y);
+                    }
+                }
+                if let Some(c) = xs.iter().copied().find(|c| (x - c).abs() <= snap) {
+                    x = c;
+                }
+                if let Some(c) = ys.iter().copied().find(|c| (y - c).abs() <= snap) {
+                    y = c;
+                }
                 if let Some(b) = layout.buttons.get_mut(i) {
                     b.x = x.clamp(0.0, 1.0);
                     b.y = y.clamp(0.0, 1.0);

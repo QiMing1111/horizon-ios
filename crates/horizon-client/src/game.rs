@@ -8554,6 +8554,43 @@ impl Game<'_> {
                     self.settings.file.bool("hideSplashTexts"),
                     self.settings.file.bool("hideServerAddress"),
                 );
+                // The enabled mods, top right of the classic Java main menu.
+                if matches!(title.mode, crate::title::Mode::Main) {
+                    let names: Vec<&str> = self
+                        .settings
+                        .mods
+                        .installed
+                        .iter()
+                        .enumerate()
+                        .filter(|(i, _)| self.settings.mods.is_on(*i))
+                        .map(|(_, m)| m.title.as_str())
+                        .collect();
+                    if !names.is_empty() {
+                        let atlas = &self.gui.atlas;
+                        let x = (batch.width - 150.0).max(8.0);
+                        let mut y = 6.0;
+                        batch.text(
+                            atlas,
+                            "Mods",
+                            x,
+                            y,
+                            rgba(240, 138, 60, 255),
+                            true,
+                        );
+                        y += 10.0;
+                        for name in names.iter().take(12) {
+                            batch.text(
+                                atlas,
+                                name,
+                                x,
+                                y,
+                                rgba(230, 232, 238, 220),
+                                true,
+                            );
+                            y += 9.0;
+                        }
+                    }
+                }
             }
             // ScreenEvent.Render.Post over the title's own screens: a mod draws
             // over them here (a pack browser over Create New World, say), and the
@@ -12152,6 +12189,23 @@ impl Game<'_> {
         }
         Ok(())
     }
+    /// The mod rows the launcher's Mod Menu panel shows.
+    fn mod_rows(&self) -> Vec<crate::title::ModRow> {
+        let list = &self.settings.mods;
+        list.installed
+            .iter()
+            .enumerate()
+            .map(|(i, m)| crate::title::ModRow {
+                title: m.title.clone(),
+                description: m.description.clone(),
+                problem: m.problem.clone(),
+                on: list.is_on(i),
+                dev: m.dev,
+                native: m.native.is_some(),
+            })
+            .collect()
+    }
+
     /// What the title screen asked for, from a click or Enter.
     fn title_action(&mut self, event_loop: &dyn EventLoopCtl, action: Action) -> Result<()> {
         match action {
@@ -12160,6 +12214,71 @@ impl Game<'_> {
             Action::Quit if cfg!(target_os = "ios") => self.open_touch_editor(),
             Action::Quit => event_loop.exit(),
             Action::Options => self.open_options(true),
+            Action::ModMenu => {
+                let rows = self.mod_rows();
+                let dir = Self::game_dir()
+                    .join(horizon_client::mod_list::DIR)
+                    .display()
+                    .to_string();
+                if let Some(title) = self.title.as_mut() {
+                    title.open_mod_menu(rows, dir);
+                }
+            }
+            Action::ExportLogs => {
+                let home = horizon_client::logging::game_home();
+                let mut rows = Vec::new();
+                let latest = horizon_client::logging::logs_dir(&home).join("latest.log");
+                if latest.exists() {
+                    let size = std::fs::metadata(&latest).map(|m| m.len()).unwrap_or(0);
+                    rows.push(crate::title::LogRow {
+                        name: "latest.log".into(),
+                        path: latest.display().to_string(),
+                        size,
+                    });
+                }
+                let crash = horizon_client::logging::crash_reports_dir(&home);
+                if let Ok(rd) = std::fs::read_dir(&crash) {
+                    let mut files: Vec<_> = rd
+                        .flatten()
+                        .map(|e| e.path())
+                        .filter(|p| p.is_file())
+                        .collect();
+                    files.sort();
+                    files.reverse();
+                    for path in files.into_iter().take(8) {
+                        let name = path
+                            .file_name()
+                            .map(|n| n.to_string_lossy().into_owned())
+                            .unwrap_or_default();
+                        let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+                        rows.push(crate::title::LogRow {
+                            name,
+                            path: path.display().to_string(),
+                            size,
+                        });
+                    }
+                }
+                let tail = horizon_client::logging::recent_lines().join("\n");
+                if let Some(title) = self.title.as_mut() {
+                    title.open_export_logs(rows, tail);
+                }
+            }
+            Action::ToggleMod(i) => {
+                let can = self
+                    .settings
+                    .mods
+                    .installed
+                    .get(i)
+                    .is_some_and(|m| !m.dev);
+                if can {
+                    self.settings.mods.toggle(i);
+                    self.settings.save(&Self::options_path());
+                    let rows = self.mod_rows();
+                    if let Some(title) = self.title.as_mut() {
+                        title.update_mod_rows(rows);
+                    }
+                }
+            }
             Action::IosExtras => {
                 self.open_options_at(true, horizon_client::options_ui::Page::IosExtras)
             }

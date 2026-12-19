@@ -3060,7 +3060,7 @@ impl OptionsUi {
                         w,
                         h: 9.0,
                         kind: WKind::Text {
-                            text: Text::literal(*line),
+                            text: Text::literal(lang::get_or(line, line)),
                             color: *color,
                             centered: true,
                         },

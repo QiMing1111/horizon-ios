@@ -1896,6 +1896,30 @@ impl Game<'_> {
                 );
             }
         }
+        // Alignment guides: a centre line when the selected button sits on the centre or
+        // another button's centre.
+        if let Some(Sel::Button(i)) = editor.selected
+            && let Some(b) = layout.buttons.get(i)
+        {
+            let eps = 0.012;
+            let mut xs: Vec<f32> = vec![0.5];
+            let mut ys: Vec<f32> = vec![0.5];
+            for (j, o) in layout.buttons.iter().enumerate() {
+                if j != i {
+                    xs.push(o.x);
+                    ys.push(o.y);
+                }
+            }
+            let guide = rgba(90, 160, 255, 170);
+            let sw = fsize[0] / s;
+            let sh = fsize[1] / s;
+            if xs.iter().any(|c| (b.x - c).abs() <= eps) {
+                batch.fill(atlas, sw * b.x - 0.5, 0.0, 1.0, sh, guide);
+            }
+            if ys.iter().any(|c| (b.y - c).abs() <= eps) {
+                batch.fill(atlas, 0.0, sh * b.y - 0.5, sw, 1.0, guide);
+            }
+        }
         let clean = editor.renaming.is_none()
             && editor.picking_key.is_none()
             && !editor.picking

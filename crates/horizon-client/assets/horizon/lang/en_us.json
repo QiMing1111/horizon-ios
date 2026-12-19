@@ -522,5 +522,16 @@
   "horizon.extras.cosmetics_auras.tooltip": "Auras and trails other players wear. Off by default.",
   "horizon.extras.cosmetics.shown": "Shown",
   "horizon.extras.cosmetics.hidden": "Hidden",
-  "horizon.extras.cosmetics.name_tags": "Name tags only"
+  "horizon.extras.cosmetics.name_tags": "Name tags only",
+  "About the Project": "About the Project",
+  "About the Project...": "About the Project...",
+  "Extra Settings (Horizon-iOS)": "Extra Settings (Horizon-iOS)",
+  "Mod Settings": "Mod Settings",
+  "Horizon for iOS": "Horizon for iOS",
+  "An unofficial, experimental port of Horizon,": "An unofficial, experimental port of Horizon,",
+  "the Rust rewrite of Minecraft: Java Edition, to iPhone.": "the Rust rewrite of Minecraft: Java Edition, to iPhone.",
+  "Made by @4rnz on Discord (razlua on GitHub).": "Made by @4rnz on Discord (razlua on GitHub).",
+  "Please help me find bugs: message me on Discord,": "Please help me find bugs: message me on Discord,",
+  "with home/logs/latest.log from the Files app if you can.": "with home/logs/latest.log from the Files app if you can.",
+  "Not affiliated with Horizon, Mojang or Microsoft.": "Not affiliated with Horizon, Mojang or Microsoft."
 }
