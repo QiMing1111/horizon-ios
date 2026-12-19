@@ -1619,9 +1619,19 @@ impl Game<'_> {
             return;
         };
         self.touch.load(size);
-        let Some(layout) = self.touch_layout() else {
+        let Some(mut layout) = self.touch_layout() else {
             return;
         };
+        if self.title.as_ref().is_some_and(|title| {
+            matches!(
+                title.mode,
+                horizon_client::title::Mode::Launcher | horizon_client::title::Mode::LauncherHelp
+            )
+        }) {
+            layout.keys.clear();
+            layout.escape = [0.0, 0.0, 0.0, 0.0];
+            layout.chat_keys.clear();
+        }
         let Some(window) = self.window.clone() else {
             return;
         };
@@ -2521,20 +2531,22 @@ impl Game<'_> {
             return;
         };
         self.touch.load(size);
-        // The launcher home and its help page are chrome: no touch buttons or pointer there.
-        if let Some(title) = &self.title
-            && matches!(
-                title.mode,
-                horizon_client::title::Mode::Launcher | horizon_client::title::Mode::LauncherHelp
-            )
-        {
-            return;
-        }
         let Some(layout) = self.touch_layout() else {
             return;
         };
         if self.touch.editor.is_some() {
             return self.draw_touch_editor(batch);
+        }
+        // The launcher home and its help page are chrome: no touch buttons there, but the
+        // virtual mouse pointer stays visible.
+        if self.title.as_ref().is_some_and(|title| {
+            matches!(
+                title.mode,
+                horizon_client::title::Mode::Launcher | horizon_client::title::Mode::LauncherHelp
+            )
+        }) {
+            self.draw_touch_pointer(batch);
+            return;
         }
         let s = batch.scale;
         let atlas = &self.gui.atlas;
