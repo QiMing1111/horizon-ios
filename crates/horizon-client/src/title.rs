@@ -708,6 +708,127 @@ fn rolls_user_splash(text: &str, seed: u64, date: (u32, u32)) -> bool {
         .is_ok_and(|size| size > 0 && LegacyRandom::new(seed as i64).next_int_bound(size) == Ok(42))
 }
 
+struct LauncherRects {
+    panel: [f32; 4],
+    play: [f32; 4],
+    cards: [(u8, [f32; 4], &'static str, &'static str); 6],
+    help: [f32; 4],
+    back: [f32; 4],
+}
+
+fn l_inside([x, y, w, h]: [f32; 4], (px, py): (f32, f32)) -> bool {
+    px >= x && px < x + w && py >= y && py < y + h
+}
+
+fn launcher_rects(w: f32, h: f32) -> LauncherRects {
+    let m = (w * 0.055).clamp(8.0, 26.0);
+    let top = 22.0f32.max(h * 0.055);
+    let panel = [m, top, w - m * 2.0, (h - top - 20.0).max(160.0)];
+    let pad = (w * 0.025).clamp(5.0, 12.0);
+    let inner_w = panel[2] - pad * 2.0;
+    let play = [panel[0] + pad, panel[1] + pad + 42.0, inner_w, 28.0];
+    let gap = 6.0;
+    let cw = (inner_w - gap * 2.0) / 3.0;
+    let ch = 34.0;
+    let cy = play[1] + play[3] + 8.0;
+    let cards = [
+        (1, [panel[0] + pad, cy, cw, ch], "Touch Studio", "Keys, layouts, opacity"),
+        (2, [panel[0] + pad + cw + gap, cy, cw, ch], "Mod Menu", "Built-in + user mods"),
+        (3, [panel[0] + pad + (cw + gap) * 2.0, cy, cw, ch], "Export Logs", "latest.log / crash reports"),
+        (4, [panel[0] + pad, cy + ch + gap, cw, ch], "Settings", "Video, touch, keys, language"),
+        (5, [panel[0] + pad + cw + gap, cy + ch + gap, cw, ch], "Extra Settings", "Horizon iOS options"),
+        (6, [panel[0] + pad + (cw + gap) * 2.0, cy + ch + gap, cw, ch], "About & Help", "Version, credits, help"),
+    ];
+    let help = [w - m - 16.0, 5.0, 16.0, 16.0];
+    let back = [w / 2.0 - 60.0, panel[1] + panel[3] - 24.0, 120.0, 20.0];
+    LauncherRects { panel, play, cards, help, back }
+}
+
+fn l_panel(batch: &mut HudBatch, atlas: &HudAtlas, [x, y, w, h]: [f32; 4], fill: u32, edge: u32) {
+    batch.fill(atlas, x - 1.0, y - 1.0, w + 2.0, h + 2.0, edge);
+    batch.fill(atlas, x, y, w, h, fill);
+}
+
+fn l_text_center(batch: &mut HudBatch, atlas: &HudAtlas, text: &str, cx: f32, y: f32, color: u32) {
+    let tw = HudBatch::text_width(atlas, text);
+    batch.text(atlas, text, cx - tw / 2.0, y, color, true);
+}
+
+fn draw_launcher(atlas: &HudAtlas, batch: &mut HudBatch, w: f32, h: f32) {
+    crate::ui::menu_background(batch, atlas, 0.0, 0.0, w, h, false);
+    batch.fill(atlas, 0.0, 0.0, w, h, rgba(10, 12, 16, 175));
+    let r = launcher_rects(w, h);
+    let white = rgba(245, 245, 248, 255);
+    let dim = rgba(170, 176, 188, 235);
+    let orange = rgba(240, 138, 60, 255);
+    let blue = rgba(70, 120, 210, 240);
+    // Brand + language line + help.
+    batch.text(atlas, "FERRITE STUDIO", 8.0, 7.0, orange, true);
+    let langs = "简体中文 / English / Русский / 日本語";
+    let lw = HudBatch::text_width(atlas, langs);
+    batch.text(atlas, langs, w - 32.0 - lw, 8.0, dim, true);
+    l_panel(batch, atlas, r.help, rgba(30, 34, 42, 235), rgba(255, 255, 255, 80));
+    l_text_center(batch, atlas, "?", r.help[0] + r.help[2] / 2.0, r.help[1] + 4.0, white);
+    // Main card.
+    l_panel(batch, atlas, r.panel, rgba(22, 25, 31, 235), rgba(255, 255, 255, 55));
+    let pad = (w * 0.025).clamp(5.0, 12.0);
+    let x = r.panel[0] + pad;
+    let y = r.panel[1] + pad;
+    let inner_w = r.panel[2] - pad * 2.0;
+    // Account block.
+    batch.fill(atlas, x, y, 24.0, 30.0, rgba(54, 60, 72, 245));
+    l_text_center(batch, atlas, "人", x + 12.0, y + 10.0, white);
+    batch.text(atlas, "离线账号 / 离线模式", x + 30.0, y + 3.0, white, true);
+    batch.text(atlas, "Minecraft Java 26.3", x + 30.0, y + 17.0, dim, true);
+    // Status pills.
+    let px = x + inner_w - 130.0;
+    batch.fill(atlas, px, y + 2.0, 58.0, 13.0, blue);
+    l_text_center(batch, atlas, "引擎就绪", px + 29.0, y + 5.0, white);
+    batch.fill(atlas, px + 64.0, y + 2.0, 62.0, 13.0, blue);
+    l_text_center(batch, atlas, "资源就绪", px + 95.0, y + 5.0, white);
+    batch.text(atlas, "默认档案", px + 6.0, y + 19.0, dim, true);
+    // Big orange play button.
+    let p = r.play;
+    batch.fill(atlas, p[0] - 1.0, p[1] - 1.0, p[2] + 2.0, p[3] + 2.0, rgba(255, 170, 90, 160));
+    batch.fill(atlas, p[0], p[1], p[2], p[3], orange);
+    batch.fill(atlas, p[0] + 1.0, p[1] + 1.0, p[2] - 2.0, p[3] - 2.0, rgba(246, 150, 70, 255));
+    l_text_center(batch, atlas, "进入 Minecraft", p[0] + p[2] / 2.0, p[1] + 9.0, white);
+    // Feature cards.
+    for (_, c, title, sub) in r.cards {
+        l_panel(batch, atlas, c, rgba(35, 39, 47, 235), rgba(255, 255, 255, 40));
+        batch.fill(atlas, c[0] + 5.0, c[1] + 6.0, 15.0, 15.0, rgba(62, 68, 82, 240));
+        batch.fill(atlas, c[0] + 8.0, c[1] + 9.0, 9.0, 9.0, rgba(240, 138, 60, 230));
+        batch.text(atlas, title, c[0] + 25.0, c[1] + 6.0, white, true);
+        batch.text(atlas, sub, c[0] + 25.0, c[1] + 18.0, dim, true);
+    }
+    l_text_center(batch, atlas, "进入 Minecraft 后打开原版 Java 主菜单", w / 2.0, h - 14.0, dim);
+}
+
+fn draw_launcher_help(atlas: &HudAtlas, batch: &mut HudBatch, w: f32, h: f32) {
+    crate::ui::menu_background(batch, atlas, 0.0, 0.0, w, h, false);
+    batch.fill(atlas, 0.0, 0.0, w, h, rgba(10, 12, 16, 190));
+    let m = (w * 0.08).clamp(10.0, 34.0);
+    let panel = [m, h * 0.14, w - m * 2.0, h * 0.68];
+    l_panel(batch, atlas, panel, rgba(22, 25, 31, 240), rgba(255, 255, 255, 70));
+    let white = rgba(245, 245, 248, 255);
+    let dim = rgba(185, 190, 202, 235);
+    l_text_center(batch, atlas, "Ferrite Studio · 帮助 / Help", w / 2.0, panel[1] + 8.0, rgba(240, 138, 60, 255));
+    let lines = [
+        "Enter Minecraft — 打开原版 Java 风格主菜单（经典界面）",
+        "Touch Studio — 长按空白添加控件，选中后可编辑/复制/删除，支持浮动属性面板",
+        "Mod Menu — 查看内置模组与用户模组（含不支持平台的用户模组状态）",
+        "Export Logs — 导出 latest.log / 崩溃日志用于反馈问题",
+        "Settings / Extra Settings — 画面、触控、键鼠、语言等设置",
+        "Launcher — 经典主菜单右下角按钮可返回此主页",
+    ];
+    for (i, line) in lines.iter().enumerate() {
+        batch.text(atlas, line, panel[0] + 10.0, panel[1] + 26.0 + i as f32 * 14.0, if i == 0 { white } else { dim }, true);
+    }
+    let back = [w / 2.0 - 50.0, panel[1] + panel[3] - 24.0, 100.0, 18.0];
+    l_panel(batch, atlas, back, rgba(70, 76, 90, 245), rgba(255, 255, 255, 80));
+    l_text_center(batch, atlas, "返回 Back", w / 2.0, back[1] + 5.0, white);
+}
+
 impl Mode {
     /// The id native mods see for this screen (`NativeScreenView.id`, the
     /// screen hooks): one per variant, a hook's contract, so it stays the
@@ -1724,21 +1845,7 @@ impl Title {
             trailing: None,
         };
         match &self.mode {
-            Mode::Launcher => {
-                let cx = (w / 2.0).floor();
-                let y = (h / 3.2).floor();
-                vec![
-                    b(cx - 110.0, y, 220.0, "Enter Minecraft", true, 60),
-                    b(cx - 110.0, y + 26.0, 106.0, "Touch Studio", true, 61),
-                    b(cx + 4.0, y + 26.0, 106.0, "Options...", true, 62),
-                    b(cx - 110.0, y + 52.0, 106.0, "Extra Settings", true, 63),
-                    b(cx + 4.0, y + 52.0, 106.0, "Help (?)", true, 64),
-                ]
-            }
-            Mode::LauncherHelp => {
-                let cx = (w / 2.0).floor();
-                vec![b(cx - 100.0, (h / 3.0).floor() + 150.0, 200.0, "Back", true, 1)]
-            }
+            Mode::Launcher | Mode::LauncherHelp => Vec::new(),
             Mode::Main => {
                 let cx = (w / 2.0).floor();
                 let y = (h / 4.0).floor() + 48.0;
@@ -2489,43 +2596,8 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
             crate::widgets::begin_screen(|| info);
         }
         match &self.mode {
-            Mode::Launcher => {
-                batch.fill(atlas, 0.0, 0.0, w, h, rgba(18, 20, 25, 248));
-                let title = "FERRITE STUDIO";
-                let tw = HudBatch::text_width(atlas, title);
-                batch.text(atlas, title, w / 2.0 - tw / 2.0, 28.0, rgba(240, 138, 60, 255), true);
-                let line = format!("Minecraft Java {}  ·  Rust Engine", horizon_core::VANILLA_VERSION);
-                let lw = HudBatch::text_width(atlas, &line);
-                batch.text(atlas, &line, w / 2.0 - lw / 2.0, 44.0, rgba(230, 232, 238, 235), true);
-                let account = "Account: Offline";
-                let aw = HudBatch::text_width(atlas, account);
-                batch.text(atlas, account, w / 2.0 - aw / 2.0, 60.0, rgba(180, 184, 194, 230), true);
-                let y = (h / 3.2) - 26.0;
-                let labels = [
-                    "Version: Minecraft Java 26.3 (default profile)",
-                    "Touch Studio: custom controls     Mods / Logs: coming next",
-                ];
-                for (i, text) in labels.iter().enumerate() {
-                    let tw = HudBatch::text_width(atlas, text);
-                    batch.text(atlas, text, w / 2.0 - tw / 2.0, y + i as f32 * 12.0, rgba(170, 174, 184, 220), true);
-                }
-            }
-            Mode::LauncherHelp => {
-                batch.fill(atlas, 0.0, 0.0, w, h, rgba(18, 20, 25, 248));
-                let title = "Ferrite Studio Help";
-                let tw = HudBatch::text_width(atlas, title);
-                batch.text(atlas, title, w / 2.0 - tw / 2.0, h / 3.0, rgba(240, 138, 60, 255), true);
-                let lines = [
-                    "Enter Minecraft: opens the classic Java main menu.",
-                    "Touch Studio: customise on-screen keys, opacity, names and layouts.",
-                    "Options / Extra Settings: game and iOS port settings.",
-                    "Launcher: return here from the classic menu (bottom-right button).",
-                ];
-                for (i, text) in lines.iter().enumerate() {
-                    let tw = HudBatch::text_width(atlas, text);
-                    batch.text(atlas, text, w / 2.0 - tw / 2.0, h / 3.0 + 24.0 + i as f32 * 14.0, rgba(235, 235, 240, 235), true);
-                }
-            }
+            Mode::Launcher => draw_launcher(atlas, batch, w, h),
+            Mode::LauncherHelp => draw_launcher_help(atlas, batch, w, h),
             Mode::Main => {
                 draw_logo(atlas, batch, w);
                 if !hide_splash && let Some(splash) = self.splash.as_deref() {
@@ -3441,6 +3513,42 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
             if (bx..bx + bw).contains(&x) && (by..by + bh).contains(&y) {
                 return (Action::Credits, true);
             }
+        }
+        if matches!(self.mode, Mode::Launcher | Mode::LauncherHelp) {
+            let r = launcher_rects(w, h);
+            if matches!(self.mode, Mode::LauncherHelp) {
+                let m = (w * 0.08).clamp(10.0, 34.0);
+                let ph = h * 0.68;
+                let py = h * 0.14;
+                if inside([w / 2.0 - 50.0, py + ph - 24.0, 100.0, 18.0], (x, y)) {
+                    self.mode = Mode::Launcher;
+                    return (Action::None, true);
+                }
+                return (Action::None, false);
+            }
+            if l_inside(r.help, (x, y)) {
+                self.mode = Mode::LauncherHelp;
+                return (Action::None, true);
+            }
+            if l_inside(r.play, (x, y)) {
+                self.mode = Mode::Main;
+                return (Action::None, true);
+            }
+            for (id, rect, _, _) in r.cards {
+                if l_inside(rect, (x, y)) {
+                    return match id {
+                        1 => (Action::Quit, true),
+                        4 => (Action::Options, true),
+                        5 => (Action::IosExtras, true),
+                        6 => {
+                            self.mode = Mode::LauncherHelp;
+                            (Action::None, true)
+                        }
+                        _ => (Action::None, true),
+                    };
+                }
+            }
+            return (Action::None, false);
         }
         let hit = self
             .buttons(w, h)
