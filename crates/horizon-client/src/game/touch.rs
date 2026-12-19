@@ -483,9 +483,7 @@ fn b64_decode(text: &str) -> Option<Vec<u8>> {
             b'0'..=b'9' => byte - b'0' + 52,
             b'+' => 62,
             b'/' => 63,
-            b'=' | b'
-' | b'
-' | b' ' | b'	' => continue,
+            b'=' | b'\n' | b'\r' | b' ' | b'\t' => continue,
             _ => return None,
         };
         buf = (buf << 6) | u32::from(v);
