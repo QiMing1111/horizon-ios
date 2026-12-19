@@ -1740,29 +1740,35 @@ impl Game<'_> {
         if !self.touch.virtual_mouse {
             return;
         }
-        const ARROW: [&str; 20] = [
-            "o...........",
-            "oo..........",
-            "o#o.........",
-            "o##o........",
-            "o###o.......",
-            "o####o......",
-            "o#####o.....",
-            "o######o....",
-            "o#######o...",
-            "o########o..",
-            "o#########o.",
-            "o##########o",
-            "o#####oooooo",
-            "o##o##o.....",
-            "o#o.o##o....",
-            "oo...o##o...",
-            "o.....o##o..",
-            ".......o##o.",
-            "........o##o",
-            ".........oo.",
+        const ARROW: [&str; 26] = [
+            "o               ",
+            "oo              ",
+            "ooo             ",
+            "o#oo            ",
+            "o##oo           ",
+            "o###o           ",
+            "o####o          ",
+            "o#####o         ",
+            "o######o        ",
+            "o######oo       ",
+            "o#######oo      ",
+            "o########oo     ",
+            "o#########oo    ",
+            "o##########oo   ",
+            "o###########oo  ",
+            "o############o  ",
+            "o#######ooooooo ",
+            "o#######oooooooo",
+            "o####o###o      ",
+            "o###ooo##o      ",
+            "o##oo o##o      ",
+            "o#oo  o###o     ",
+            "ooo    o##o     ",
+            "oo     o##oo    ",
+            "o      oooo     ",
+            "        oo      ",
         ];
-        const PIXEL: f32 = 0.24;
+        const PIXEL: f32 = 0.18;
         let s = batch.scale;
         let x = self.touch.pointer[0] as f32 / s;
         let y = self.touch.pointer[1] as f32 / s;
