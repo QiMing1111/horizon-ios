@@ -3520,7 +3520,7 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
                 let m = (w * 0.08).clamp(10.0, 34.0);
                 let ph = h * 0.68;
                 let py = h * 0.14;
-                if inside([w / 2.0 - 50.0, py + ph - 24.0, 100.0, 18.0], (x, y)) {
+                if l_inside([w / 2.0 - 50.0, py + ph - 24.0, 100.0, 18.0], (x, y)) {
                     self.mode = Mode::Launcher;
                     return (Action::None, true);
                 }
