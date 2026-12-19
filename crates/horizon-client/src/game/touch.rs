@@ -15,7 +15,7 @@
 use super::event_loop::EventLoopCtl;
 use super::{Game, Screen, input_trace};
 use horizon_client::gamepad::{Button, PadState};
-use horizon_client::hud::{HudBatch, rgba};
+use horizon_client::hud::{HudAtlas, HudBatch, rgba};
 use std::time::{Duration, Instant};
 use winit::event::{
     DeviceId, ElementState, MouseButton, MouseScrollDelta, Touch, TouchPhase, WindowEvent,
@@ -191,6 +191,20 @@ pub(super) struct Placed {
     pub opacity: f32,
     /// Shown and usable in the world.
     pub ingame: bool,
+    /// Custom keyboard mapping: up to four key names; all empty: the action's own key.
+    pub keys: [Option<String>; 4],
+    /// Tap once to toggle the key on, again to toggle it off.
+    pub toggleable: bool,
+    /// A finger on the button still turns the view / moves the virtual pointer.
+    pub pass_through: bool,
+    /// A finger sliding off the button keeps it held.
+    pub swipeable: bool,
+    /// Background colour (0: the theme's), border width in logical pixels, border colour
+    /// (0: the theme's) and corner radius as a share of the button's short side.
+    pub bg: u32,
+    pub border: f32,
+    pub border_color: u32,
+    pub radius: f32,
 }
 
 impl Placed {
@@ -230,13 +244,15 @@ impl HudLayout {
 }
 
 /// How many layouts Edit HUD keeps.
-pub(super) const LAYOUTS: usize = 3;
+pub(super) const LAYOUTS: usize = 6;
 
 /// `touch-controls.json`: the layouts the player saved (none: the defaults) and the one in use.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct HudFile {
     pub active: usize,
     pub layouts: Vec<Option<HudLayout>>,
+    /// The layouts' own names (empty: "Layout N").
+    pub names: Vec<String>,
 }
 
 impl HudFile {
@@ -258,6 +274,16 @@ fn parse_buttons(value: &serde_json::Value) -> Vec<Placed> {
                     let id = b.get("id")?.as_str()?;
                     find_action(id)?;
                     let n = |k: &str| b.get(k).and_then(serde_json::Value::as_f64).map(|v| v as f32);
+                    let mut keys = [None, None, None, None];
+                    if let Some(list) = b.get("keys").and_then(serde_json::Value::as_array) {
+                        for (slot, v) in keys.iter_mut().zip(list).take(4) {
+                            *slot = v
+                                .as_str()
+                                .map(|s| s.trim().to_ascii_lowercase())
+                                .filter(|s| !s.is_empty())
+                                .map(|s| s.chars().take(24).collect::<String>());
+                        }
+                    }
                     Some(Placed {
                         id: id.to_owned(),
                         x: n("x")?.clamp(0.0, 1.0),
@@ -268,6 +294,14 @@ fn parse_buttons(value: &serde_json::Value) -> Vec<Placed> {
                         label: b.get("label").and_then(serde_json::Value::as_str).map(|s| s.chars().take(32).collect()),
                         opacity: b.get("opacity").and_then(serde_json::Value::as_f64).map_or(1.0, |v| (v as f32).clamp(0.0, 1.0)),
                         ingame: b.get("ingame").and_then(serde_json::Value::as_bool).unwrap_or(true),
+                        keys,
+                        toggleable: b.get("toggleable").and_then(serde_json::Value::as_bool).unwrap_or(false),
+                        pass_through: b.get("pass_through").and_then(serde_json::Value::as_bool).unwrap_or(false),
+                        swipeable: b.get("swipeable").and_then(serde_json::Value::as_bool).unwrap_or(false),
+                        bg: b.get("bg").and_then(serde_json::Value::as_u64).map_or(0, |v| v as u32),
+                        border: b.get("border").and_then(serde_json::Value::as_f64).map_or(0.0, |v| (v as f32).clamp(0.0, 12.0)),
+                        border_color: b.get("border_color").and_then(serde_json::Value::as_u64).map_or(0, |v| v as u32),
+                        radius: b.get("radius").and_then(serde_json::Value::as_f64).map_or(0.0, |v| (v as f32).clamp(0.0, 0.5)),
                     })
                 })
                 .collect()
@@ -312,40 +346,225 @@ fn load_layouts(defaults: &HudLayout) -> HudFile {
     else {
         return HudFile::default();
     };
+    let names: Vec<String> = value["names"]
+        .as_array()
+        .map(|list| {
+            list.iter()
+                .take(LAYOUTS)
+                .map(|n| n.as_str().unwrap_or("").chars().take(24).collect())
+                .collect()
+        })
+        .unwrap_or_default();
     if let Some(list) = value["layouts"].as_array() {
         return HudFile {
             active: value["active"].as_u64().unwrap_or(0) as usize,
             layouts: list.iter().take(LAYOUTS).map(|l| parse_layout(l, defaults)).collect(),
+            names,
         };
     }
     HudFile {
         active: 0,
         layouts: vec![parse_layout(&value, defaults)],
+        names,
     }
+}
+
+fn layout_to_json(l: &HudLayout) -> serde_json::Value {
+    serde_json::json!({
+        "buttons": l.buttons.iter().map(|b| serde_json::json!({
+            "id": b.id, "x": b.x, "y": b.y, "size": b.size, "aspect": b.aspect, "menu": b.menu,
+            "label": b.label, "opacity": b.opacity, "ingame": b.ingame,
+            "keys": b.keys, "toggleable": b.toggleable, "pass_through": b.pass_through,
+            "swipeable": b.swipeable, "bg": b.bg, "border": b.border,
+            "border_color": b.border_color, "radius": b.radius,
+        })).collect::<Vec<_>>(),
+        "stick": l.stick,
+        "esc": l.esc,
+        "esc_scale": l.esc_scale,
+        "opacity": l.opacity,
+    })
 }
 
 fn save_layouts(file: &HudFile) {
     let layout = |l: &Option<HudLayout>| match l {
         None => serde_json::Value::Null,
-        Some(l) => serde_json::json!({
-            "buttons": l.buttons.iter().map(|b| serde_json::json!({
-                "id": b.id, "x": b.x, "y": b.y, "size": b.size, "aspect": b.aspect, "menu": b.menu,
-                "label": b.label, "opacity": b.opacity, "ingame": b.ingame,
-            })).collect::<Vec<_>>(),
-            "stick": l.stick,
-            "esc": l.esc,
-            "esc_scale": l.esc_scale,
-            "opacity": l.opacity,
-        }),
+        Some(l) => layout_to_json(l),
     };
     let text = serde_json::json!({
         "active": file.active,
+        "names": file.names,
         "layouts": file.layouts.iter().map(layout).collect::<Vec<_>>(),
     })
     .to_string();
     if let Err(e) = std::fs::write(LAYOUT_FILE, text) {
         log::warn!("Horizon: the touch layout could not be saved: {e}");
     }
+}
+
+/// The layouts as the JSON file (and the share code) carry them.
+pub(super) fn export_layouts_json(layouts: &[HudLayout], active: usize, names: &[String]) -> String {
+    let text = serde_json::json!({
+        "active": active,
+        "names": names,
+        "layouts": layouts.iter().map(layout_to_json).collect::<Vec<_>>(),
+    });
+    text.to_string()
+}
+
+/// Reads a layout JSON (the file's format, or a single layout object). Returns the layouts, the
+/// active index and the names.
+pub(super) fn import_layouts_json(
+    text: &str,
+    defaults: &HudLayout,
+) -> Option<(Vec<HudLayout>, usize, Vec<String>)> {
+    let value: serde_json::Value = serde_json::from_str(text).ok()?;
+    let names: Vec<String> = value
+        .get("names")
+        .and_then(|v| v.as_array())
+        .map(|list| {
+            list.iter()
+                .take(LAYOUTS)
+                .map(|n| n.as_str().unwrap_or("").chars().take(24).collect())
+                .collect()
+        })
+        .unwrap_or_default();
+    if let Some(list) = value.get("layouts").and_then(|v| v.as_array()) {
+        let layouts: Vec<HudLayout> = list
+            .iter()
+            .take(LAYOUTS)
+            .map(|l| parse_layout(l, defaults).unwrap_or_else(|| defaults.clone()))
+            .collect();
+        if layouts.is_empty() {
+            return None;
+        }
+        let active = value
+            .get("active")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0) as usize;
+        return Some((layouts, active, names));
+    }
+    let l = parse_layout(&value, defaults)?;
+    Some((vec![l], 0, names))
+}
+
+const CODE_PREFIX: &str = "ferrite-layout:";
+
+fn b64_encode(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] =
+        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity((bytes.len() + 2) / 3 * 4);
+    for chunk in bytes.chunks(3) {
+        let b = [chunk[0], *chunk.get(1).unwrap_or(&0), *chunk.get(2).unwrap_or(&0)];
+        let n = (u32::from(b[0]) << 16) | (u32::from(b[1]) << 8) | u32::from(b[2]);
+        out.push(ALPHABET[((n >> 18) & 63) as usize] as char);
+        out.push(ALPHABET[((n >> 12) & 63) as usize] as char);
+        if chunk.len() > 1 {
+            out.push(ALPHABET[((n >> 6) & 63) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        if chunk.len() > 2 {
+            out.push(ALPHABET[(n & 63) as usize] as char);
+        } else {
+            out.push('=');
+        }
+    }
+    out
+}
+
+fn b64_decode(text: &str) -> Option<Vec<u8>> {
+    let mut out = Vec::new();
+    let mut buf: u32 = 0;
+    let mut bits = 0u32;
+    for byte in text.bytes() {
+        let v = match byte {
+            b'A'..=b'Z' => byte - b'A',
+            b'a'..=b'z' => byte - b'a' + 26,
+            b'0'..=b'9' => byte - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            b'=' | b'
+' | b'
+' | b' ' | b'	' => continue,
+            _ => return None,
+        };
+        buf = (buf << 6) | u32::from(v);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((buf >> bits) as u8);
+        }
+    }
+    Some(out)
+}
+
+/// A layout JSON as a clipboard share code.
+pub(super) fn encode_code(text: &str) -> String {
+    format!("{CODE_PREFIX}{}", b64_encode(text.as_bytes()))
+}
+
+/// The layout JSON in a clipboard share code.
+pub(super) fn decode_code(code: &str) -> Option<String> {
+    let rest = code.trim().strip_prefix(CODE_PREFIX)?;
+    let bytes = b64_decode(rest)?;
+    String::from_utf8(bytes).ok()
+}
+
+/// Copies text to the system clipboard where there is a bridge (iOS).
+pub(super) fn copy_text(text: &str) {
+    #[cfg(target_os = "ios")]
+    horizon_threads::ios_pasteboard::set(text);
+    #[cfg(not(target_os = "ios"))]
+    {
+        let _ = text;
+    }
+}
+
+/// The system clipboard's text where there is a bridge (iOS).
+pub(super) fn paste_text() -> Option<String> {
+    #[cfg(target_os = "ios")]
+    {
+        horizon_threads::ios_pasteboard::get()
+    }
+    #[cfg(not(target_os = "ios"))]
+    {
+        None
+    }
+}
+
+/// The background and border colour palette (0 is the theme's default).
+pub(super) const BG_COLORS: [u32; 8] = [
+    0,
+    0xF5_34_2D_2A,
+    0xFA_7E_66_56,
+    0xFF_3C_8A_F0,
+    0xF0_D2_78_46,
+    0xF0_46_96_3C,
+    0xF0_3C_3C_BE,
+    0xF0_F5_F0_F0,
+];
+
+/// A static slice of key names for a custom mapping (leaked once per unique mapping).
+fn mapped_keys(keys: &[String]) -> &'static [&'static str] {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    static CACHE: OnceLock<Mutex<HashMap<String, &'static [&'static str]>>> = OnceLock::new();
+    let id = keys.join("\u{1f}");
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(slice) = guard.get(&id) {
+        return *slice;
+    }
+    let leaked: Vec<&'static str> = keys
+        .iter()
+        .map(|k| {
+            let s: &'static str = Box::leak(k.clone().into_boxed_str());
+            s
+        })
+        .collect();
+    let slice: &'static [&'static str] = Box::leak(leaked.into_boxed_slice());
+    guard.insert(id, slice);
+    slice
 }
 
 /// A button over the chat screen.
@@ -373,6 +592,15 @@ pub(super) struct Pad {
     pub ingame: bool,
     /// Its own opacity, 0 to 1.
     pub opacity: f32,
+    /// Custom key mapping (empty: the action's own key).
+    pub keys: [Option<String>; 4],
+    pub toggleable: bool,
+    pub pass_through: bool,
+    pub swipeable: bool,
+    pub bg: u32,
+    pub border: f32,
+    pub border_color: u32,
+    pub radius: f32,
 }
 
 /// Where everything sits for a window of `size` pixels whose GUI is drawn at `gui_scale`.
@@ -436,6 +664,14 @@ impl Layout {
             menu: false,
             ingame: true,
             opacity: 1.0,
+            keys: [None, None, None, None],
+            toggleable: false,
+            pass_through: false,
+            swipeable: false,
+            bg: 0,
+            border: 0.0,
+            border_color: 0,
+            radius: 0.0,
         };
         let keys = vec![
             key(col(0.0), row(0.0), u, Key::Pad(Button::South), "Jump"),
@@ -500,14 +736,28 @@ impl Layout {
                 .iter()
                 .filter_map(|p| {
                     let a = find_action(&p.id)?;
+                    let mapping: Vec<String> = p.keys.iter().flatten().cloned().collect();
+                    let key = if mapping.is_empty() {
+                        a.key
+                    } else {
+                        Key::Keys(mapped_keys(&mapping))
+                    };
                     Some(Pad {
                         rect: p.rect(size),
-                        key: a.key,
+                        key,
                         label: p.label.clone().unwrap_or_else(|| a.label.to_owned()),
                         id: a.id,
                         menu: p.menu,
                         ingame: p.ingame,
                         opacity: p.opacity,
+                        keys: p.keys.clone(),
+                        toggleable: p.toggleable,
+                        pass_through: p.pass_through,
+                        swipeable: p.swipeable,
+                        bg: p.bg,
+                        border: p.border,
+                        border_color: p.border_color,
+                        radius: p.radius,
                     })
                 })
                 .collect();
@@ -545,6 +795,14 @@ impl Layout {
                     .then(|| k.label.clone()),
                 opacity: k.opacity,
                 ingame: k.ingame,
+                keys: k.keys.clone(),
+                toggleable: k.toggleable,
+                pass_through: k.pass_through,
+                swipeable: k.swipeable,
+                bg: k.bg,
+                border: k.border,
+                border_color: k.border_color,
+                radius: k.radius,
             })
             .collect()
     }
@@ -702,6 +960,8 @@ pub(super) struct Controls {
     pointer_world: bool,
     /// All controls hidden but the one that hid them.
     controls_hidden: bool,
+    /// Buttons switched on by a tap (toggleable); cleared when the world/screen changes.
+    toggled: Vec<bool>,
 }
 
 impl Controls {
@@ -750,6 +1010,7 @@ impl Controls {
     /// Whether the button at `index` of the layout is held.
     pub(super) fn key_held(&self, index: usize) -> bool {
         self.fingers.iter().any(|f| f.role == Role::Key(index))
+            || self.toggled.get(index).copied().unwrap_or(false)
     }
 
     /// Lets go of everything: the mode changed under the fingers (a screen opened or closed).
@@ -769,6 +1030,14 @@ impl Controls {
                 _ => {}
             }
         }
+        for (i, &on) in self.toggled.iter().enumerate() {
+            if on
+                && let Some(Key::Keys(keys)) = layout.keys.get(i).map(|k| k.key)
+            {
+                out.push(Out::Keys(keys, false));
+            }
+        }
+        self.toggled.clear();
         self.held = PadState::default();
     }
 
@@ -809,6 +1078,17 @@ impl Controls {
     fn click_cursor(&self, world: bool, at: [f64; 2], out: &mut Vec<Out>) {
         if !world {
             out.push(Out::Cursor(if self.virtual_mouse { self.pointer } else { at }));
+        }
+    }
+
+    /// Lets go of the key a button sends (keyboard keys or a mouse button).
+    fn release_key(&mut self, i: usize, layout: &Layout, out: &mut Vec<Out>) {
+        if let Some(key) = layout.keys.get(i).map(|k| k.key) {
+            match key {
+                Key::Keys(keys) => out.push(Out::Keys(keys, false)),
+                Key::Mouse(button) => out.push(Out::Mouse(button, false)),
+                _ => {}
+            }
         }
     }
 
@@ -896,7 +1176,22 @@ impl Controls {
                     began: now,
                 });
                 if let Role::Key(i) = role {
-                    self.press_key(i, world, at, layout, &mut out);
+                    if layout.keys.get(i).is_some_and(|k| k.toggleable) {
+                        if self.toggled.len() < layout.keys.len() {
+                            self.toggled.resize(layout.keys.len(), false);
+                        }
+                        let now_on = !self.toggled.get(i).copied().unwrap_or(false);
+                        if let Some(slot) = self.toggled.get_mut(i) {
+                            *slot = now_on;
+                        }
+                        if now_on {
+                            self.press_key(i, world, at, layout, &mut out);
+                        } else {
+                            self.release_key(i, layout, &mut out);
+                        }
+                    } else {
+                        self.press_key(i, world, at, layout, &mut out);
+                    }
                 }
             }
             (TouchPhase::Moved, Some(i)) => self.moved(i, at, now, layout, &mut out),
@@ -962,8 +1257,35 @@ impl Controls {
                 }
             }
             // A finger on a button keeps it: sliding it never turns the view or moves the
-            // pointer. Only a finger that went down off the buttons looks around.
-            Role::Key(_) => {}
+            // pointer, unless the button passes touches through. A button that is not swipeable
+            // lets go once the finger leaves it.
+            Role::Key(i) => {
+                let Some(pad) = layout.keys.get(i) else {
+                    return;
+                };
+                if pad.pass_through && (dx != 0.0 || dy != 0.0) {
+                    if self.virtual_mouse {
+                        self.pointer_to(dx, dy, layout.size);
+                        if !self.world {
+                            out.push(Out::Cursor(self.pointer));
+                        }
+                    }
+                    if self.world || !self.virtual_mouse {
+                        let speed = if self.virtual_mouse {
+                            f64::from(horizon_client::ios_extras::mouse_speed())
+                        } else {
+                            1.0
+                        };
+                        out.push(Out::Look(dx * LOOK_SCALE * speed, dy * LOOK_SCALE * speed));
+                    }
+                }
+                if !pad.swipeable {
+                    let p = [at[0] as f32, at[1] as f32];
+                    if !inside(pad.rect, p) {
+                        self.lift(i, at, true, layout, out);
+                    }
+                }
+            }
             Role::Stick | Role::Second | Role::Escape => {}
         }
     }
@@ -998,14 +1320,12 @@ impl Controls {
                 }
             }
             Role::Key(i) => {
-                if let Some(key) = layout.keys.get(i).map(|k| k.key) {
-                    match key {
-                        Key::Keys(keys) => out.push(Out::Keys(keys, false)),
-                        Key::Mouse(button) => {
-                            self.click_cursor(self.world, at, out);
-                            out.push(Out::Mouse(button, false));
-                        }
-                        _ => {}
+                if !layout.keys.get(i).is_some_and(|k| k.toggleable) {
+                    if let Some(Key::Mouse(button)) = layout.keys.get(i).map(|k| k.key) {
+                        self.click_cursor(self.world, at, out);
+                        out.push(Out::Mouse(button, false));
+                    } else {
+                        self.release_key(i, layout, out);
                     }
                 }
             }
@@ -1035,6 +1355,16 @@ impl Controls {
                     let shrink = if length > 1.0 { 1.0 / length } else { 1.0 };
                     held.left = [x * shrink, y * shrink];
                 }
+                _ => {}
+            }
+        }
+        for (i, &on) in self.toggled.iter().enumerate() {
+            if !on {
+                continue;
+            }
+            match layout.keys.get(i).map(|k| k.key) {
+                Some(Key::Pad(button)) => held.set(button, true),
+                Some(Key::Trigger(t)) => held.triggers[t] = 1.0,
                 _ => {}
             }
         }
@@ -1102,36 +1432,80 @@ impl Game<'_> {
             return;
         };
         self.touch.load(size);
+        self.touch.toggled.clear();
         let defaults = self.default_hud(size);
-        let layouts = super::touch_editor::slots(&self.touch.hud.layouts, &defaults);
-        self.touch.editor = Some(super::touch_editor::Editor::new(layouts, self.touch.hud.active));
+        let (layouts, names) = super::touch_editor::slots(
+            &self.touch.hud.layouts,
+            &self.touch.hud.names,
+            &defaults,
+        );
+        self.touch.editor = Some(super::touch_editor::Editor::new(
+            layouts,
+            names,
+            self.touch.hud.active,
+        ));
     }
 
-    /// A finger in Edit HUD.
+    /// Keeps the editor's layouts in the saved file's shape.
+    fn save_editor(&mut self, defaults: &HudLayout) {
+        let Some(editor) = &self.touch.editor else {
+            return;
+        };
+        let layouts: Vec<Option<HudLayout>> = editor
+            .layouts
+            .iter()
+            .map(|l| (l != defaults).then(|| l.clone()))
+            .collect();
+        let names = editor.names.clone();
+        let active = editor.active;
+        self.touch.hud = HudFile {
+            active,
+            layouts,
+            names,
+        };
+        if self.touch.hud.layouts.iter().all(Option::is_none) && active == 0 {
+            let _ = std::fs::remove_file(LAYOUT_FILE);
+        } else {
+            save_layouts(&self.touch.hud);
+        }
+    }
+
+    /// A finger in Touch Studio.
     fn touch_editor_event(&mut self, touch: &Touch, at: [f64; 2], size: [u32; 2]) {
         let fsize = [size[0] as f32, size[1] as f32];
         let defaults = self.default_hud(size);
         let was_renaming = self.touch.editor.as_ref().is_some_and(|e| e.is_renaming());
-        {
-            let Some(editor) = &mut self.touch.editor else {
-                return;
-            };
+        let mut signals = Vec::new();
+        if let Some(editor) = &mut self.touch.editor {
             let at = [at[0] as f32, at[1] as f32];
-            if let Some((layouts, active)) = editor.touch(touch.id, touch.phase, at, fsize, &defaults)
-            {
-                // A layout like the default is no layout: it follows the game's later changes.
-                let layouts: Vec<Option<HudLayout>> = layouts
-                    .into_iter()
-                    .map(|l| (l != defaults).then_some(l))
-                    .collect();
-                self.touch.hud = HudFile { active, layouts };
-                if self.touch.hud.layouts.iter().all(Option::is_none) && active == 0 {
-                    let _ = std::fs::remove_file(LAYOUT_FILE);
-                } else {
-                    save_layouts(&self.touch.hud);
+            signals = editor.touch(touch.id, touch.phase, at, fsize, Instant::now(), &defaults);
+        }
+        let mut close = false;
+        for signal in signals {
+            match signal {
+                super::touch_editor::Signal::Close => close = true,
+                super::touch_editor::Signal::Save => self.save_editor(&defaults),
+                super::touch_editor::Signal::Load => {
+                    let file = load_layouts(&defaults);
+                    let (layouts, names) =
+                        super::touch_editor::slots(&file.layouts, &file.names, &defaults);
+                    let active = file.active;
+                    self.touch.hud = file;
+                    if let Some(editor) = &mut self.touch.editor {
+                        *editor = super::touch_editor::Editor::new(layouts, names, active);
+                    }
                 }
-                self.touch.editor = None;
+                super::touch_editor::Signal::SafeArea => {
+                    horizon_client::ios_extras::cycle(
+                        horizon_client::ios_extras::Item::SafeArea,
+                        false,
+                    );
+                }
             }
+        }
+        if close {
+            self.save_editor(&defaults);
+            self.touch.editor = None;
         }
         let renaming = self.touch.editor.as_ref().is_some_and(|e| e.is_renaming());
         if renaming && !was_renaming {
@@ -1379,40 +1753,27 @@ impl Game<'_> {
 
     /// Edit HUD over the title: the layout where it would be in the world, the tools and the Add
     /// list.
-    fn draw_touch_editor(&self, batch: &mut HudBatch) {
-        use super::touch_editor::{Ctx, Sel, Tool, Vis};
-        let Some(editor) = &self.touch.editor else {
-            return;
-        };
+    fn draw_touch_editor(&mut self, batch: &mut HudBatch) {
+        use super::touch_editor::{Ctx, MenuItem, MoreItem, Sel, Vis};
+        if let Some(editor) = &mut self.touch.editor {
+            editor.tick(Instant::now());
+        }
         let Some(size) = self.touch_size() else {
             return;
         };
+        let Some(layout) = self.touch.editor.as_ref().map(|e| e.current().clone()) else {
+            return;
+        };
+        let Some(editor) = self.touch.editor.as_ref() else {
+            return;
+        };
         let fsize = [size[0] as f32, size[1] as f32];
-        let layout = editor.current();
         let s = batch.scale;
         let atlas = &self.gui.atlas;
         let white = rgba(255, 255, 255, 230);
         let selected = rgba(90, 160, 255, 170);
         let opacity = layout.opacity * horizon_client::ios_extras::opacity();
         let fade = |a: u8| (f32::from(a) * opacity).round() as u8;
-        let plate = |batch: &mut HudBatch, r: [f32; 4], fill: u32, label: &str| {
-            let [x, y, w, h] = r.map(|v| v / s);
-            batch.fill(atlas, x - 1.0, y - 1.0, w + 2.0, h + 2.0, rgba(0, 0, 0, 120));
-            batch.fill(atlas, x, y, w, h, fill);
-            let tw = HudBatch::text_width(atlas, label);
-            let fit = ((w - 4.0) / tw).min(1.0);
-            if fit >= 1.0 {
-                batch.text(atlas, label, x + (w - tw) / 2.0, y + (h - 8.0) / 2.0, white, true);
-            } else {
-                // Drawn at its size, then shrunk about its corner into the plate.
-                let (lx, ly) = (x + (w - tw * fit) / 2.0, y + (h - 8.0 * fit) / 2.0);
-                let start = batch.vertices.len();
-                batch.text(atlas, label, 0.0, 0.0, white, true);
-                for v in &mut batch.vertices[start..] {
-                    v.pos = [lx + v.pos[0] * fit, ly + v.pos[1] * fit];
-                }
-            }
-        };
         batch.fill(atlas, 0.0, 0.0, fsize[0] / s, fsize[1] / s, rgba(0, 0, 0, 150));
         let stick = layout.stick_rect(fsize);
         let [zx, zy, zw, zh] = stick.map(|v| v / s);
@@ -1422,104 +1783,391 @@ impl Game<'_> {
             rgba(255, 255, 255, 18)
         };
         batch.fill(atlas, zx, zy, zw, zh, zone);
-        let note = "Move stick area";
-        batch.text(atlas, note, zx + 6.0, zy + 6.0, rgba(255, 255, 255, 140), true);
+        let note = super::touch_editor::tr4(
+            "Move stick area",
+            "移动摇杆区",
+            "Зона стика",
+            "移動スティック領域",
+        );
+        batch.text(atlas, &note, zx + 6.0, zy + 6.0, rgba(255, 255, 255, 140), true);
         let esc_fill = if editor.selected == Some(Sel::Esc) {
             selected
         } else {
             rgba(0, 0, 0, fade(160))
         };
-        plate(batch, layout.esc_rect(fsize), esc_fill, "Esc");
+        ed_plate(
+            batch,
+            atlas,
+            layout.esc_rect(fsize).map(|v| v / s),
+            esc_fill,
+            "Esc",
+        );
         for (i, b) in layout.buttons.iter().enumerate() {
             let label = b
                 .label
                 .as_deref()
                 .or_else(|| find_action(&b.id).map(|a| a.label))
                 .unwrap_or("?");
-            let fill = if editor.selected == Some(Sel::Button(i)) {
+            let rect = b.rect(fsize).map(|v| v / s);
+            let is_sel = editor.selected == Some(Sel::Button(i));
+            let radius = b.radius * rect[2].min(rect[3]);
+            let fill = if is_sel {
                 selected
+            } else if b.bg != 0 {
+                with_alpha(b.bg, b.opacity)
             } else {
                 rgba(255, 255, 255, fade((50.0 * b.opacity) as u8))
             };
-            plate(batch, b.rect(fsize), fill, label);
-        }
-        let bar = super::touch_editor::toolbar(fsize);
-        if let (Some(top), Some(bottom)) = (
-            bar.iter().map(|t| t.2[1]).reduce(f32::min),
-            bar.iter().map(|t| t.2[1] + t.2[3]).reduce(f32::max),
-        ) {
-            let pad = 4.0;
-            let (top, bottom) = (top / s - pad, bottom / s + pad + 12.0);
-            batch.fill(atlas, 0.0, top, fsize[0] / s, bottom - top, rgba(0, 0, 0, 200));
-        }
-        for (tool, label, r) in bar {
-            let usable = match tool {
-                Tool::Remove => matches!(editor.selected, Some(Sel::Button(_))),
-                Tool::Smaller | Tool::Bigger => editor.selected.is_some(),
-                _ => true,
-            };
-            let fill = if tool == Tool::Done {
-                rgba(60, 150, 70, 200)
-            } else if !usable {
-                rgba(40, 40, 40, 240)
+            if b.border > 0.0 {
+                let bw = b.border / s;
+                let bc = if b.border_color != 0 {
+                    with_alpha(b.border_color, b.opacity)
+                } else {
+                    rgba(0, 0, 0, fade(235))
+                };
+                ed_rrect(
+                    batch,
+                    atlas,
+                    rect[0] - bw,
+                    rect[1] - bw,
+                    rect[2] + bw * 2.0,
+                    rect[3] + bw * 2.0,
+                    radius + bw,
+                    bc,
+                );
             } else {
-                rgba(70, 70, 70, 250)
-            };
-            let label = match tool {
-                Tool::Add => tr4("Add", "添加", "Добавить", "追加"),
-                Tool::Remove => tr4("Remove", "删除", "Удалить", "削除"),
-                Tool::Smaller => tr4("Smaller", "缩小", "Меньше", "縮小"),
-                Tool::Bigger => tr4("Bigger", "放大", "Больше", "拡大"),
-                Tool::Layout => {
-                    let name = tr4("Layout", "布局", "Схема", "レイアウト");
-                    format!("{name} {}", editor.active + 1)
-                }
-                Tool::Reset => tr4("Reset", "重置", "Сброс", "リセット"),
-                Tool::Done => tr4("Done", "完成", "Готово", "完了"),
-            };
-            plate(batch, r, fill, &label);
-        }
-        let hint = if editor.picking {
-            tr4("Tap a button to add it", "点击要添加的按钮", "Нажмите кнопку, чтобы добавить", "追加するボタンをタップ")
-        } else {
-            match editor.selected {
-                Some(Sel::Button(_)) => tr4("Tap Edit, Copy or Delete. Drag to move it.", "点击 Editar/Copy/Delete；拖动移动位置", "Изменить, копировать, удалить; перетащите для перемещения", "編集・コピー・削除。ドラッグで移動"),
-                Some(Sel::Stick) => tr4("Drag to move the stick area; Smaller and Bigger resize it", "拖动移动摇杆区；缩小/放大调整大小", "Перетащите зону стика; Меньше/Больше — размер", "スティック領域をドラッグで移動、縮小/拡大でサイズ変更"),
-                Some(Sel::Esc) => tr4("Drag to move the Esc button; Smaller and Bigger resize it", "拖动移动 Esc 按钮；缩小/放大调整大小", "Перетащите кнопку Esc; Меньше/Больше — размер", "Esc ボタンをドラッグで移動、縮小/拡大でサイズ変更"),
-                None => tr4("Drag a button, the Esc button or the stick area to move it", "拖动按钮、Esc 按钮或摇杆区来移动", "Перетащите кнопку, Esc или зону стика", "ボタン・Esc・スティック領域をドラッグで移動"),
+                batch.fill(
+                    atlas,
+                    rect[0] - 1.0,
+                    rect[1] - 1.0,
+                    rect[2] + 2.0,
+                    rect[3] + 2.0,
+                    with_alpha(rgba(0, 0, 0, fade(235)), b.opacity),
+                );
             }
-        };
-        let tw = HudBatch::text_width(atlas, &hint);
-        let hy = super::touch_editor::toolbar_bottom(fsize) / s + 4.0;
-        batch.text(atlas, &hint, (fsize[0] / s - tw) / 2.0, hy, white, true);
-        if editor.picking {
-            let (panel, tiles) = super::touch_editor::picker(fsize, &layout.buttons);
-            let [px, py, pw, ph] = panel.map(|v| v / s);
-            batch.fill(atlas, px - 1.0, py - 1.0, pw + 2.0, ph + 2.0, rgba(255, 255, 255, 90));
-            batch.fill(atlas, px, py, pw, ph, rgba(20, 20, 20, 235));
-            let title = "Add a button";
-            let tw = HudBatch::text_width(atlas, title);
-            batch.text(atlas, title, px + (pw - tw) / 2.0, py + 6.0, white, true);
-            for (action, r) in tiles {
-                plate(batch, r, rgba(70, 70, 70, 230), ACTIONS[action].name);
+            ed_rrect(batch, atlas, rect[0], rect[1], rect[2], rect[3], radius, fill);
+            ed_label(batch, atlas, rect, label, white);
+            if is_sel {
+                // Selection outline and the resize handle.
+                let blue = rgba(90, 160, 255, 230);
+                batch.fill(atlas, rect[0] - 1.0, rect[1] - 1.0, rect[2] + 2.0, 1.5, blue);
+                batch.fill(
+                    atlas,
+                    rect[0] - 1.0,
+                    rect[1] + rect[3] - 0.5,
+                    rect[2] + 2.0,
+                    1.5,
+                    blue,
+                );
+                batch.fill(atlas, rect[0] - 1.0, rect[1] - 1.0, 1.5, rect[3] + 2.0, blue);
+                batch.fill(
+                    atlas,
+                    rect[0] + rect[2] - 0.5,
+                    rect[1] - 1.0,
+                    1.5,
+                    rect[3] + 2.0,
+                    blue,
+                );
+                let r = fsize[0].min(fsize[1]) * 0.15 * 0.36 / s;
+                let h = [
+                    rect[0] + rect[2] - r * 0.5,
+                    rect[1] + rect[3] - r * 0.5,
+                    r,
+                    r,
+                ];
+                batch.fill(atlas, h[0], h[1], h[2], h[3], rgba(255, 255, 255, 240));
+                batch.fill(
+                    atlas,
+                    h[0] + 1.0,
+                    h[1] + 1.0,
+                    h[2] - 2.0,
+                    h[3] - 2.0,
+                    rgba(90, 160, 255, 240),
+                );
             }
         }
-        // Context actions over the selected button: Edit, Copy, Delete.
-        if !editor.picking
-            && !editor.inspector_open
+        let clean = editor.renaming.is_none()
+            && editor.picking_key.is_none()
+            && !editor.picking
+            && !editor.menu_open
+            && !editor.layouts_open
+            && !editor.inspector_open;
+        if clean {
+            let hint = super::touch_editor::tr4(
+                "Long-press blank space for more options",
+                "长按屏幕空白处显示更多选项",
+                "Долгое нажатие на пустое место — меню",
+                "空白を長押しでメニュー",
+            );
+            let tw = HudBatch::text_width(atlas, &hint);
+            batch.text(
+                atlas,
+                &hint,
+                (fsize[0] / s - tw) / 2.0,
+                fsize[1] / s * 0.5,
+                rgba(255, 255, 255, 170),
+                true,
+            );
+        }
+        let show_ctx = !editor.inspector_open
+            && !editor.picking
+            && !editor.menu_open
+            && !editor.layouts_open
+            && editor.renaming.is_none()
+            && editor.picking_key.is_none();
+        if show_ctx
             && let Some(Sel::Button(i)) = editor.selected
             && layout.buttons.get(i).is_some()
         {
             for &(action, r) in &super::touch_editor::context_menu(fsize) {
                 let (label, fill) = match action {
-                    Ctx::Edit => (tr4("Edit", "修改", "Изменить", "編集"), rgba(70, 70, 70, 240)),
-                    Ctx::Copy => (tr4("Copy", "复制", "Копировать", "コピー"), rgba(70, 70, 70, 240)),
-                    Ctx::Delete => (tr4("Delete", "删除", "Удалить", "削除"), rgba(125, 50, 50, 240)),
+                    Ctx::Edit => (
+                        super::touch_editor::tr4("Edit", "修改", "Изменить", "編集"),
+                        rgba(70, 70, 70, 240),
+                    ),
+                    Ctx::Copy => (
+                        super::touch_editor::tr4("Copy", "复制", "Копировать", "コピー"),
+                        rgba(70, 70, 70, 240),
+                    ),
+                    Ctx::Delete => (
+                        super::touch_editor::tr4("Delete", "删除", "Удалить", "削除"),
+                        rgba(125, 50, 50, 240),
+                    ),
                 };
-                plate(batch, r, fill, &label);
+                ed_plate(batch, atlas, r.map(|v| v / s), fill, &label);
             }
         }
-        // The floating, draggable property inspector.
+        if editor.menu_open {
+            if editor.more_open {
+                for &(item, r) in &super::touch_editor::more_items(fsize) {
+                    let (label, fill) = match item {
+                        MoreItem::ImportFile => (
+                            super::touch_editor::tr4(
+                                "Import File",
+                                "导入文件",
+                                "Импорт",
+                                "ファイル読込",
+                            ),
+                            rgba(70, 70, 70, 240),
+                        ),
+                        MoreItem::ExportFile => (
+                            super::touch_editor::tr4(
+                                "Export File",
+                                "导出文件",
+                                "Экспорт",
+                                "ファイル保存",
+                            ),
+                            rgba(70, 70, 70, 240),
+                        ),
+                        MoreItem::CopyCode => (
+                            super::touch_editor::tr4(
+                                "Copy Code",
+                                "复制分享码",
+                                "Код",
+                                "コードコピー",
+                            ),
+                            rgba(70, 70, 70, 240),
+                        ),
+                        MoreItem::PasteCode => (
+                            super::touch_editor::tr4(
+                                "Paste Code",
+                                "导入分享码",
+                                "Вставить код",
+                                "コード読込",
+                            ),
+                            rgba(70, 70, 70, 240),
+                        ),
+                        MoreItem::Layouts => (
+                            super::touch_editor::tr4(
+                                "Layouts",
+                                "布局管理",
+                                "Схемы",
+                                "レイアウト",
+                            ),
+                            rgba(70, 118, 190, 245),
+                        ),
+                        MoreItem::Undo => (
+                            super::touch_editor::tr4("Undo", "撤销", "Отменить", "元に戻す"),
+                            rgba(70, 70, 70, 240),
+                        ),
+                        MoreItem::Redo => (
+                            super::touch_editor::tr4(
+                                "Redo",
+                                "重做",
+                                "Повторить",
+                                "やり直し",
+                            ),
+                            rgba(70, 70, 70, 240),
+                        ),
+                    };
+                    ed_plate(batch, atlas, r.map(|v| v / s), fill, &label);
+                }
+            }
+            for &(item, r) in &super::touch_editor::menu_items(fsize) {
+                let (label, fill) = match item {
+                    MenuItem::Exit => (
+                        super::touch_editor::tr4("Exit", "退出", "Выход", "終了"),
+                        rgba(125, 50, 50, 240),
+                    ),
+                    MenuItem::Save => (
+                        super::touch_editor::tr4("Save", "储存", "Сохранить", "保存"),
+                        rgba(60, 130, 90, 240),
+                    ),
+                    MenuItem::Load => (
+                        super::touch_editor::tr4("Load", "载入", "Загрузить", "読み込み"),
+                        rgba(70, 90, 130, 240),
+                    ),
+                    MenuItem::SafeArea => (
+                        super::touch_editor::tr4(
+                            "Safe Area",
+                            "安全区",
+                            "Безопасная зона",
+                            "セーフエリア",
+                        ),
+                        rgba(70, 70, 70, 240),
+                    ),
+                    MenuItem::Add => (
+                        super::touch_editor::tr4(
+                            "Add Button",
+                            "添加按钮",
+                            "Добавить",
+                            "追加",
+                        ),
+                        rgba(70, 118, 190, 245),
+                    ),
+                    MenuItem::More => (
+                        super::touch_editor::tr4("More", "更多", "Ещё", "その他"),
+                        rgba(70, 70, 70, 240),
+                    ),
+                };
+                ed_plate(batch, atlas, r.map(|v| v / s), fill, &label);
+            }
+        }
+        if editor.picking {
+            let (panel, tiles) = super::touch_editor::picker(fsize, &layout.buttons);
+            let [px, py, pw, ph] = panel.map(|v| v / s);
+            batch.fill(atlas, px - 1.0, py - 1.0, pw + 2.0, ph + 2.0, rgba(255, 255, 255, 90));
+            batch.fill(atlas, px, py, pw, ph, rgba(20, 20, 20, 235));
+            let title = super::touch_editor::tr4(
+                "Add a button",
+                "添加按钮",
+                "Добавить кнопку",
+                "ボタンを追加",
+            );
+            let tw = HudBatch::text_width(atlas, &title);
+            batch.text(atlas, &title, px + (pw - tw) / 2.0, py + 6.0, white, true);
+            for (action, r) in tiles {
+                ed_plate(
+                    batch,
+                    atlas,
+                    r.map(|v| v / s),
+                    rgba(70, 70, 70, 230),
+                    ACTIONS[action].name,
+                );
+            }
+        }
+        if let Some(slot) = editor.picking_key {
+            let (panel, tiles) = super::touch_editor::key_picker(fsize);
+            let [px, py, pw, ph] = panel.map(|v| v / s);
+            batch.fill(atlas, px - 1.0, py - 1.0, pw + 2.0, ph + 2.0, rgba(255, 255, 255, 90));
+            batch.fill(atlas, px, py, pw, ph, rgba(20, 20, 20, 240));
+            let title = super::touch_editor::tr4(
+                "Pick a key for this slot",
+                "为这个槽位选择按键",
+                "Выберите клавишу",
+                "この枠にキーを割り当て",
+            );
+            let t = format!("{title} {}", slot + 1);
+            let tw = HudBatch::text_width(atlas, &t);
+            batch.text(atlas, &t, px + (pw - tw) / 2.0, py + 6.0, white, true);
+            for (key, r) in tiles {
+                let label = key.unwrap_or("NONE");
+                let fill = if key.is_none() {
+                    rgba(125, 50, 50, 230)
+                } else {
+                    rgba(70, 70, 70, 230)
+                };
+                ed_plate(batch, atlas, r.map(|v| v / s), fill, label);
+            }
+        }
+        if editor.layouts_open {
+            let g = super::touch_editor::layouts_panel(fsize, editor.layouts.len());
+            let [px, py, pw, ph] = g.panel.map(|v| v / s);
+            batch.fill(atlas, px - 1.0, py - 1.0, pw + 2.0, ph + 2.0, rgba(255, 255, 255, 70));
+            batch.fill(atlas, px, py, pw, ph, rgba(20, 22, 28, 240));
+            let title = super::touch_editor::tr4(
+                "Layouts",
+                "布局管理",
+                "Схемы управления",
+                "レイアウト",
+            );
+            batch.text(atlas, &title, px + 8.0, py + 8.0, white, true);
+            for (i, row, ren, del, def) in &g.rows {
+                let is_active = *i == editor.active;
+                let fill = if is_active {
+                    rgba(50, 70, 110, 240)
+                } else {
+                    rgba(48, 52, 60, 230)
+                };
+                let r = row.map(|v| v / s);
+                batch.fill(atlas, r[0], r[1], r[2], r[3], fill);
+                let name = editor
+                    .names
+                    .get(*i)
+                    .filter(|n| !n.is_empty())
+                    .cloned()
+                    .unwrap_or_else(|| {
+                        format!(
+                            "{} {}",
+                            super::touch_editor::tr4("Layout", "布局", "Схема", "レイアウト"),
+                            i + 1
+                        )
+                    });
+                batch.text(atlas, &name, r[0] + 6.0, r[1] + (r[3] - 8.0) / 2.0, white, true);
+                ed_plate(
+                    batch,
+                    atlas,
+                    def.map(|v| v / s),
+                    rgba(70, 118, 190, 240),
+                    "*",
+                );
+                ed_plate(
+                    batch,
+                    atlas,
+                    ren.map(|v| v / s),
+                    rgba(70, 70, 70, 240),
+                    "E",
+                );
+                ed_plate(
+                    batch,
+                    atlas,
+                    del.map(|v| v / s),
+                    rgba(125, 50, 50, 240),
+                    "X",
+                );
+            }
+            ed_plate(
+                batch,
+                atlas,
+                g.new_btn.map(|v| v / s),
+                rgba(70, 70, 70, 240),
+                &super::touch_editor::tr4("New", "新建", "Новая", "新規"),
+            );
+            ed_plate(
+                batch,
+                atlas,
+                g.copy_btn.map(|v| v / s),
+                rgba(70, 70, 70, 240),
+                &super::touch_editor::tr4("Copy", "复制", "Копия", "複製"),
+            );
+            ed_plate(
+                batch,
+                atlas,
+                g.close_btn.map(|v| v / s),
+                rgba(70, 118, 190, 245),
+                &super::touch_editor::tr4("Close", "关闭", "Закрыть", "閉じる"),
+            );
+        }
         if editor.inspector_open
             && let Some(Sel::Button(i)) = editor.selected
             && let Some(b) = layout.buttons.get(i)
@@ -1529,7 +2177,6 @@ impl Game<'_> {
             batch.fill(atlas, px + 3.0, py + 3.0, pw, ph, rgba(0, 0, 0, 90));
             batch.fill(atlas, px - 1.0, py - 1.0, pw + 2.0, ph + 2.0, rgba(255, 255, 255, 60));
             batch.fill(atlas, px, py, pw, ph, rgba(24, 26, 31, 232));
-            // The accent line under the header.
             let [hx, hy, hw, hh] = pg.header.map(|v| v / s);
             batch.fill(atlas, hx, hy + hh - 1.0, hw, 1.0, rgba(240, 138, 60, 220));
             let label = b
@@ -1537,16 +2184,230 @@ impl Game<'_> {
                 .as_deref()
                 .or_else(|| find_action(&b.id).map(|a| a.label))
                 .unwrap_or("?");
-            let title = format!("Edit: {label}");
+            let title = format!(
+                "{}: {label}",
+                super::touch_editor::tr4("Properties", "属性", "Свойства", "プロパティ")
+            );
             let title_x = (pg.close[0] + pg.close[2]) / s + 6.0;
             batch.text(atlas, &title, title_x, hy + (hh - 8.0) / 2.0, white, true);
-            plate(batch, pg.close, rgba(125, 50, 50, 240), "X");
-            plate(batch, pg.confirm, rgba(50, 130, 70, 240), "OK");
-            let name = format!("{}: {label}", tr4("Name", "名称", "Имя", "名前"));
-            plate(batch, pg.name, rgba(58, 62, 70, 235), &name);
-            // Opacity row: caption, track, filled part and knob.
+            ed_plate(batch, atlas, pg.close.map(|v| v / s), rgba(125, 50, 50, 240), "X");
+            ed_plate(batch, atlas, pg.confirm.map(|v| v / s), rgba(50, 130, 70, 240), "OK");
+            let name = format!(
+                "{}: {label}",
+                super::touch_editor::tr4("Name", "名称", "Имя", "名前")
+            );
+            ed_plate(batch, atlas, pg.name.map(|v| v / s), rgba(58, 62, 70, 235), &name);
+            let ix = pg.name[0] / s;
+            let size_y = pg.size_val[0][1] / s + (pg.size_val[0][3] / s - 8.0) / 2.0;
+            let size_label = super::touch_editor::tr4("Size", "大小", "Размер", "サイズ");
+            batch.text(atlas, &size_label, ix, size_y, rgba(235, 235, 240, 230), true);
+            for k in 0..2 {
+                ed_plate(batch, atlas, pg.size_minus[k].map(|v| v / s), rgba(58, 62, 70, 235), "-");
+                ed_plate(batch, atlas, pg.size_plus[k].map(|v| v / s), rgba(58, 62, 70, 235), "+");
+                let val = if k == 0 {
+                    (b.size * b.aspect * super::touch_editor::SCREEN_SHORT).round()
+                } else {
+                    (b.size * super::touch_editor::SCREEN_SHORT).round()
+                };
+                ed_plate(
+                    batch,
+                    atlas,
+                    pg.size_val[k].map(|v| v / s),
+                    rgba(34, 37, 44, 235),
+                    &format!("{val:.0}"),
+                );
+            }
+            for slot in 0..4 {
+                let key = b.keys[slot].as_deref().unwrap_or("NONE");
+                let text = format!("{}: {}", slot + 1, key);
+                ed_plate(
+                    batch,
+                    atlas,
+                    pg.slots[slot].map(|v| v / s),
+                    rgba(58, 62, 70, 235),
+                    &text,
+                );
+            }
+            let toggle_names = [
+                super::touch_editor::tr4("Toggleable", "可切换", "Переключение", "切替"),
+                super::touch_editor::tr4("Pass-through", "鼠标传入", "Пропуск", "パススルー"),
+                super::touch_editor::tr4("Swipeable", "可滑动", "Свайп", "スワイプ"),
+            ];
+            let toggles = [b.toggleable, b.pass_through, b.swipeable];
+            for k in 0..3 {
+                let r = pg.toggle_rows[k];
+                let y = r[1] / s + (r[3] / s - 8.0) / 2.0;
+                batch.text(atlas, &toggle_names[k], r[0] / s, y, rgba(235, 235, 240, 230), true);
+                let bx = pg.toggle_box[k].map(|v| v / s);
+                batch.fill(
+                    atlas,
+                    bx[0],
+                    bx[1],
+                    bx[2],
+                    bx[3],
+                    if toggles[k] {
+                        rgba(70, 150, 90, 240)
+                    } else {
+                        rgba(60, 64, 74, 240)
+                    },
+                );
+                let knob = (bx[3] * 0.8).max(3.0);
+                let kx = if toggles[k] {
+                    bx[0] + bx[2] - knob - 2.0
+                } else {
+                    bx[0] + 2.0
+                };
+                batch.fill(
+                    atlas,
+                    kx,
+                    bx[1] + (bx[3] - knob) / 2.0,
+                    knob,
+                    knob,
+                    rgba(255, 255, 255, 240),
+                );
+            }
+            let bg_y = pg.bg_swatch[0][1] / s + (pg.bg_swatch[0][3] / s - 8.0) / 2.0;
+            batch.text(
+                atlas,
+                &super::touch_editor::tr4("Background", "背景色", "Фон", "背景色"),
+                ix,
+                bg_y,
+                rgba(235, 235, 240, 230),
+                true,
+            );
+            for (k, r) in pg.bg_swatch.iter().enumerate() {
+                let c = BG_COLORS[k];
+                let rr = r.map(|v| v / s);
+                if c == 0 {
+                    batch.fill(atlas, rr[0], rr[1], rr[2], rr[3], rgba(40, 43, 50, 240));
+                    batch.fill(atlas, rr[0], rr[1], rr[2], 1.0, rgba(200, 200, 205, 230));
+                    batch.fill(atlas, rr[0], rr[1], 1.0, rr[3], rgba(200, 200, 205, 230));
+                } else {
+                    batch.fill(atlas, rr[0], rr[1], rr[2], rr[3], c);
+                }
+                if b.bg == c {
+                    batch.fill(
+                        atlas,
+                        rr[0] - 1.0,
+                        rr[1] - 1.0,
+                        rr[2] + 2.0,
+                        1.5,
+                        rgba(240, 138, 60, 255),
+                    );
+                    batch.fill(
+                        atlas,
+                        rr[0] - 1.0,
+                        rr[1] + rr[3] - 0.5,
+                        rr[2] + 2.0,
+                        1.5,
+                        rgba(240, 138, 60, 255),
+                    );
+                }
+            }
+            let border_y = pg.border_val[1] / s + (pg.border_val[3] / s - 8.0) / 2.0;
+            batch.text(
+                atlas,
+                &super::touch_editor::tr4("Border", "边框", "Рамка", "枠線"),
+                ix,
+                border_y,
+                rgba(235, 235, 240, 230),
+                true,
+            );
+            ed_plate(
+                batch,
+                atlas,
+                pg.border_minus.map(|v| v / s),
+                rgba(58, 62, 70, 235),
+                "-",
+            );
+            ed_plate(
+                batch,
+                atlas,
+                pg.border_plus.map(|v| v / s),
+                rgba(58, 62, 70, 235),
+                "+",
+            );
+            ed_plate(
+                batch,
+                atlas,
+                pg.border_val.map(|v| v / s),
+                rgba(34, 37, 44, 235),
+                &format!("{:.0}", b.border),
+            );
+            let bcol_y = pg.bcol_swatch[0][1] / s + (pg.bcol_swatch[0][3] / s - 8.0) / 2.0;
+            batch.text(
+                atlas,
+                &super::touch_editor::tr4("Border color", "边框色", "Цвет рамки", "枠線色"),
+                ix,
+                bcol_y,
+                rgba(235, 235, 240, 230),
+                true,
+            );
+            for (k, r) in pg.bcol_swatch.iter().enumerate() {
+                let c = BG_COLORS[k];
+                let rr = r.map(|v| v / s);
+                if c == 0 {
+                    batch.fill(atlas, rr[0], rr[1], rr[2], rr[3], rgba(40, 43, 50, 240));
+                    batch.fill(atlas, rr[0], rr[1], rr[2], 1.0, rgba(200, 200, 205, 230));
+                    batch.fill(atlas, rr[0], rr[1], 1.0, rr[3], rgba(200, 200, 205, 230));
+                } else {
+                    batch.fill(atlas, rr[0], rr[1], rr[2], rr[3], c);
+                }
+                if b.border_color == c {
+                    batch.fill(
+                        atlas,
+                        rr[0] - 1.0,
+                        rr[1] - 1.0,
+                        rr[2] + 2.0,
+                        1.5,
+                        rgba(240, 138, 60, 255),
+                    );
+                    batch.fill(
+                        atlas,
+                        rr[0] - 1.0,
+                        rr[1] + rr[3] - 0.5,
+                        rr[2] + 2.0,
+                        1.5,
+                        rgba(240, 138, 60, 255),
+                    );
+                }
+            }
+            let radius_y = pg.radius_val[1] / s + (pg.radius_val[3] / s - 8.0) / 2.0;
+            batch.text(
+                atlas,
+                &super::touch_editor::tr4("Corner radius", "圆角", "Угол", "角丸"),
+                ix,
+                radius_y,
+                rgba(235, 235, 240, 230),
+                true,
+            );
+            ed_plate(
+                batch,
+                atlas,
+                pg.radius_minus.map(|v| v / s),
+                rgba(58, 62, 70, 235),
+                "-",
+            );
+            ed_plate(
+                batch,
+                atlas,
+                pg.radius_plus.map(|v| v / s),
+                rgba(58, 62, 70, 235),
+                "+",
+            );
+            ed_plate(
+                batch,
+                atlas,
+                pg.radius_val.map(|v| v / s),
+                rgba(34, 37, 44, 235),
+                &format!("{:.0}%", b.radius * 100.0),
+            );
             let [sx, sy, sw, sh] = pg.slider.map(|v| v / s);
-            let caption = format!("{}: {:.0}%", tr4("Opacity", "不透明度", "Прозрачность", "不透明度"), b.opacity * 100.0);
+            let caption = format!(
+                "{}: {:.0}%",
+                super::touch_editor::tr4("Opacity", "不透明度", "Прозрачность", "不透明度"),
+                b.opacity * 100.0
+            );
             batch.text(atlas, &caption, sx, sy - 11.0, rgba(255, 255, 255, 220), true);
             batch.fill(atlas, sx, sy, sw, sh, rgba(255, 255, 255, 55));
             let fill_w = sw * b.opacity;
@@ -1570,26 +2431,17 @@ impl Game<'_> {
                 None
             };
             for &(vis, r) in &pg.vis {
-                let (label, fill) = if active == Some(vis) {
-                    (
-                        match vis {
-                            Vis::Always => tr4("Always", "始终", "Всегда", "常に"),
-                            Vis::InGame => tr4("In game", "游戏内", "В игре", "ゲーム内"),
-                            Vis::InMenu => tr4("In menu", "菜单内", "В меню", "メニュー内"),
-                        },
-                        rgba(70, 118, 190, 245),
-                    )
-                } else {
-                    (
-                        match vis {
-                            Vis::Always => tr4("Always", "始终", "Всегда", "常に"),
-                            Vis::InGame => tr4("In game", "游戏内", "В игре", "ゲーム内"),
-                            Vis::InMenu => tr4("In menu", "菜单内", "В меню", "メニュー内"),
-                        },
-                        rgba(58, 62, 70, 230),
-                    )
+                let label = match vis {
+                    Vis::Always => super::touch_editor::tr4("Always", "始终", "Всегда", "常に"),
+                    Vis::InGame => super::touch_editor::tr4("In game", "游戏内", "В игре", "ゲーム内"),
+                    Vis::InMenu => super::touch_editor::tr4("In menu", "菜单内", "В меню", "メニュー内"),
                 };
-                plate(batch, r, fill, &label);
+                let fill = if active == Some(vis) {
+                    rgba(70, 118, 190, 245)
+                } else {
+                    rgba(58, 62, 70, 230)
+                };
+                ed_plate(batch, atlas, r.map(|v| v / s), fill, &label);
             }
         }
         if let Some(rename) = &editor.renaming {
@@ -1607,13 +2459,51 @@ impl Game<'_> {
             for v in &mut batch.vertices[start..] {
                 v.pos = [lx + v.pos[0] * fit, ly + v.pos[1] * fit];
             }
-            let hint = tr4("Type the button's name, then Save", "输入按钮名称后点保存", "Введите имя кнопки и нажмите Сохранить", "ボタン名を入力して保存");
+            let hint = if rename.layout {
+                super::touch_editor::tr4(
+                    "Type the layout's name, then Save",
+                    "输入布局名称后点保存",
+                    "Введите имя схемы и нажмите Сохранить",
+                    "レイアウト名を入力して保存",
+                )
+            } else {
+                super::touch_editor::tr4(
+                    "Type the button's name, then Save",
+                    "输入按钮名称后点保存",
+                    "Введите имя кнопки и нажмите Сохранить",
+                    "ボタン名を入力して保存",
+                )
+            };
             let hw = HudBatch::text_width(atlas, &hint);
-            batch.text(atlas, &hint, fx + (fw - hw) / 2.0, fy - 14.0, rgba(255, 255, 255, 200), true);
-            let cancel_label = tr4("Cancel", "取消", "Отмена", "キャンセル");
-            let save_label = tr4("Save", "保存", "Сохранить", "保存");
-            plate(batch, cancel, rgba(120, 50, 50, 240), &cancel_label);
-            plate(batch, save, rgba(50, 130, 70, 240), &save_label);
+            batch.text(
+                atlas,
+                &hint,
+                fx + (fw - hw) / 2.0,
+                fy - 14.0,
+                rgba(255, 255, 255, 200),
+                true,
+            );
+            ed_plate(
+                batch,
+                atlas,
+                cancel.map(|v| v / s),
+                rgba(120, 50, 50, 240),
+                &super::touch_editor::tr4("Cancel", "取消", "Отмена", "キャンセル"),
+            );
+            ed_plate(
+                batch,
+                atlas,
+                save.map(|v| v / s),
+                rgba(50, 130, 70, 240),
+                &super::touch_editor::tr4("Save", "保存", "Сохранить", "保存"),
+            );
+        }
+        if let Some((msg, _)) = &editor.toast {
+            let tw = HudBatch::text_width(atlas, msg);
+            let bx = (fsize[0] / s - tw) / 2.0 - 8.0;
+            let by = fsize[1] / s * 0.40;
+            batch.fill(atlas, bx, by, tw + 16.0, 20.0, rgba(0, 0, 0, 200));
+            batch.text(atlas, msg, bx + 8.0, by + 6.0, rgba(255, 255, 255, 235), true);
         }
     }
 
@@ -1699,25 +2589,39 @@ impl Game<'_> {
                 if !visible {
                     continue;
                 }
-                let [x, y, w, h] = key.rect.map(|v| v / s);
+                let rect = key.rect.map(|v| v / s);
+                let [x, y, w, h] = rect;
                 let alpha = |c: u32| with_alpha(c, key.opacity);
-                batch.fill(atlas, x - 1.0, y - 1.0, w + 2.0, h + 2.0, alpha(edge));
-                let colour = if self.touch.key_held(i) { down } else { idle };
-                batch.fill(atlas, x, y, w, h, alpha(colour));
-                let ink = alpha(ink);
-                let tw = HudBatch::text_width(atlas, &key.label);
-                let fit = ((w - 3.0) / tw.max(1.0)).min(1.0);
-                if fit >= 1.0 {
-                    batch.text(atlas, &key.label, x + (w - tw) / 2.0, y + (h - 8.0) / 2.0, ink, true);
+                let radius = key.radius * w.min(h);
+                let held = self.touch.key_held(i);
+                let fill = if key.bg != 0 {
+                    alpha(key.bg)
                 } else {
-                    // Longer names shrink to stay inside their own button.
-                    let (lx, ly) = (x + (w - tw * fit) / 2.0, y + (h - 8.0 * fit) / 2.0);
-                    let start = batch.vertices.len();
-                    batch.text(atlas, &key.label, 0.0, 0.0, ink, true);
-                    for v in &mut batch.vertices[start..] {
-                        v.pos = [lx + v.pos[0] * fit, ly + v.pos[1] * fit];
-                    }
+                    let colour = if held { down } else { idle };
+                    alpha(colour)
+                };
+                if key.border > 0.0 {
+                    let bw = key.border / s;
+                    let bc = if key.border_color != 0 {
+                        alpha(key.border_color)
+                    } else {
+                        alpha(edge)
+                    };
+                    ed_rrect(
+                        batch,
+                        atlas,
+                        x - bw,
+                        y - bw,
+                        w + bw * 2.0,
+                        h + bw * 2.0,
+                        radius + bw,
+                        bc,
+                    );
+                } else {
+                    batch.fill(atlas, x - 1.0, y - 1.0, w + 2.0, h + 2.0, alpha(edge));
                 }
+                ed_rrect(batch, atlas, x, y, w, h, radius, fill);
+                ed_label(batch, atlas, rect, &key.label, alpha(ink));
             }
             if world && let Some((base, knob)) = self.touch.stick() {
                 let r = layout.stick_radius / s;
@@ -1818,6 +2722,92 @@ impl Game<'_> {
             }
         }
     }
+}
+
+/// A plate with a dark outline, a fill and a centred label.
+fn ed_plate(batch: &mut HudBatch, atlas: &HudAtlas, r: [f32; 4], fill: u32, label: &str) {
+    let [x, y, w, h] = r;
+    batch.fill(atlas, x - 1.0, y - 1.0, w + 2.0, h + 2.0, rgba(0, 0, 0, 120));
+    batch.fill(atlas, x, y, w, h, fill);
+    ed_label(batch, atlas, r, label, rgba(255, 255, 255, 235));
+}
+
+/// Centred text that shrinks to stay inside `r`.
+fn ed_label(batch: &mut HudBatch, atlas: &HudAtlas, r: [f32; 4], label: &str, color: u32) {
+    let [x, y, w, h] = r;
+    let tw = HudBatch::text_width(atlas, label);
+    let fit = ((w - 4.0) / tw.max(1.0)).min(1.0);
+    if fit >= 1.0 {
+        batch.text(atlas, label, x + (w - tw) / 2.0, y + (h - 8.0) / 2.0, color, true);
+    } else {
+        let (lx, ly) = (x + (w - tw * fit) / 2.0, y + (h - 8.0 * fit) / 2.0);
+        let start = batch.vertices.len();
+        batch.text(atlas, label, 0.0, 0.0, color, true);
+        for v in &mut batch.vertices[start..] {
+            v.pos = [lx + v.pos[0] * fit, ly + v.pos[1] * fit];
+        }
+    }
+}
+
+/// A filled rounded rectangle (triangular corners approximate the radius).
+fn ed_rrect(
+    batch: &mut HudBatch,
+    atlas: &HudAtlas,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    r: f32,
+    color: u32,
+) {
+    let r = r.clamp(0.0, w.min(h) / 2.0);
+    if r <= 0.25 {
+        batch.fill(atlas, x, y, w, h, color);
+        return;
+    }
+    batch.fill(atlas, x + r, y, w - 2.0 * r, h, color);
+    batch.fill(atlas, x, y + r, r, h - 2.0 * r, color);
+    batch.fill(atlas, x + w - r, y + r, r, h - 2.0 * r, color);
+    batch.fill_quad(
+        atlas,
+        [
+            [x, y + r],
+            [x + r, y],
+            [x + r, y + r],
+            [x + r, y + r],
+        ],
+        color,
+    );
+    batch.fill_quad(
+        atlas,
+        [
+            [x + w - r, y],
+            [x + w, y + r],
+            [x + w - r, y + r],
+            [x + w - r, y + r],
+        ],
+        color,
+    );
+    batch.fill_quad(
+        atlas,
+        [
+            [x, y + h - r],
+            [x + r, y + h],
+            [x + r, y + h - r],
+            [x + r, y + h - r],
+        ],
+        color,
+    );
+    batch.fill_quad(
+        atlas,
+        [
+            [x + w - r, y + h],
+            [x + w, y + h - r],
+            [x + w - r, y + h - r],
+            [x + w - r, y + h - r],
+        ],
+        color,
+    );
 }
 
 fn tr4(en: &str, zh: &str, ru: &str, ja: &str) -> String {
