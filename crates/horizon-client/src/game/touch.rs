@@ -1216,10 +1216,10 @@ impl Controls {
         Role::Look
     }
 
-    fn moved(&mut self, i: usize, at: [f64; 2], now: Instant, layout: &Layout, out: &mut Vec<Out>) {
-        let f = self.fingers[i];
+    fn moved(&mut self, finger: usize, at: [f64; 2], now: Instant, layout: &Layout, out: &mut Vec<Out>) {
+        let f = self.fingers[finger];
         let (dx, dy) = (at[0] - f.last[0], at[1] - f.last[1]);
-        self.fingers[i].last = at;
+        self.fingers[finger].last = at;
         match f.role {
             Role::Pending => {
                 let (tx, ty) = (at[0] - f.start[0], at[1] - f.start[1]);
@@ -1227,12 +1227,12 @@ impl Controls {
                     return;
                 }
                 if tx.abs() > ty.abs() || now.duration_since(f.began) >= HOLD {
-                    self.fingers[i].role = Role::Drag;
+                    self.fingers[finger].role = Role::Drag;
                     out.push(Out::Cursor(f.start));
                     out.push(Out::Mouse(MouseButton::Left, true));
                     out.push(Out::Cursor(at));
                 } else {
-                    self.fingers[i].role = Role::Scroll;
+                    self.fingers[finger].role = Role::Scroll;
                     out.push(Out::Wheel(ty as f32 / layout.line));
                 }
             }
@@ -1263,8 +1263,8 @@ impl Controls {
             // A finger on a button keeps it: sliding it never turns the view or moves the
             // pointer, unless the button passes touches through. A button that is not swipeable
             // lets go once the finger leaves it.
-            Role::Key(i) => {
-                let Some(pad) = layout.keys.get(i) else {
+            Role::Key(key) => {
+                let Some(pad) = layout.keys.get(key) else {
                     return;
                 };
                 if pad.pass_through && (dx != 0.0 || dy != 0.0) {
@@ -1286,7 +1286,10 @@ impl Controls {
                 if !pad.swipeable {
                     let p = [at[0] as f32, at[1] as f32];
                     if !inside(pad.rect, p) {
-                        self.lift(i, at, true, layout, out);
+                        // The finger's own place in `fingers`, not the key's index: the old
+                        // pattern variable `i` shadowed the parameter here and lifted the
+                        // wrong finger (or none), which panicked with `removal index ...`.
+                        self.lift(finger, at, true, layout, out);
                     }
                 }
             }
