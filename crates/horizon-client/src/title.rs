@@ -917,6 +917,22 @@ fn fit_text(atlas: &HudAtlas, text: &str, max_w: f32) -> String {
 }
 
 /// `text` broken into lines no wider than `max_w` pixels, at spaces where it can.
+/// Where the trailing ASCII word (`#follow`, `Baritone`) of `line` starts, when there is one
+/// after other text: a line never breaks inside such a word.
+fn trailing_word_start(line: &str) -> Option<usize> {
+    let bytes = line.as_bytes();
+    let mut at = bytes.len();
+    while at > 0
+        && (bytes[at - 1].is_ascii_alphanumeric()
+            || matches!(bytes[at - 1], b'_' | b'#' | b'-' | b'.'))
+    {
+        at -= 1;
+    }
+    (at > 0 && at < bytes.len()).then_some(at)
+}
+
+/// `text` broken into lines no wider than `max_w` pixels: at spaces, else before an ASCII
+/// word, else between any two characters.
 fn wrap_text(atlas: &HudAtlas, text: &str, max_w: f32) -> Vec<String> {
     let mut lines = Vec::new();
     let mut buf = [0u8; 4];
@@ -926,16 +942,22 @@ fn wrap_text(atlas: &HudAtlas, text: &str, max_w: f32) -> Vec<String> {
         for ch in para.chars() {
             let cw = HudBatch::text_width(atlas, ch.encode_utf8(&mut buf));
             if line_w + cw > max_w && !line.is_empty() {
-                if let Some(pos) = line.rfind(' ') {
-                    let carry = line[pos + 1..].to_owned();
-                    let done = line[..pos].trim_end().to_owned();
-                    lines.push(done);
-                    line = carry;
-                    line_w = HudBatch::text_width(atlas, &line);
+                // Prefer the last space; else don't cut an ASCII word in two.
+                let (done, carry) = if let Some(pos) = line.rfind(' ') {
+                    (
+                        line[..pos].trim_end().to_owned(),
+                        line[pos + 1..].to_owned(),
+                    )
+                } else if let Some(pos) = trailing_word_start(&line) {
+                    (line[..pos].to_owned(), line[pos..].to_owned())
                 } else {
-                    lines.push(std::mem::take(&mut line));
-                    line_w = 0.0;
+                    (std::mem::take(&mut line), String::new())
+                };
+                if !done.is_empty() {
+                    lines.push(done);
                 }
+                line = carry;
+                line_w = HudBatch::text_width(atlas, &line);
             }
             if line.is_empty() && ch == ' ' {
                 continue;
