@@ -15703,6 +15703,9 @@ impl Game<'_> {
         });
     }
     fn render(&mut self) -> Result<bool> {
+        // iOS: the main loop's heartbeat for the hang watchdog (horizon_threads::ios_crash).
+        #[cfg(target_os = "ios")]
+        horizon_threads::ios_crash::beat();
         // The window's GPU holds the atlas: its copy in memory is kept
         // compressed (a no-op once it is).
         if self.renderer.is_some() {
@@ -17266,6 +17269,10 @@ fn autosave_interval(rate: f32) -> i64 {
 }
 impl ApplicationHandler for Game<'_> {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        // Back in the foreground: the hang watchdog's clock starts over here, not at the
+        // last frame before the app was put away.
+        #[cfg(target_os = "ios")]
+        horizon_threads::ios_crash::beat();
         if self.window.is_some() {
             return;
         }

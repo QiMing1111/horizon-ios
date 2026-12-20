@@ -184,6 +184,8 @@ pub fn main_with(mods: crate::mod_api::Mods) {
         #[cfg(target_os = "ios")]
         ios_log_bundle();
         crash::install(home.clone(), side);
+        #[cfg(target_os = "ios")]
+        horizon_threads::ios_crash::install(&home);
         ram_limit::start(&home, side);
     }
     let renderers = crate::mod_api::mods()

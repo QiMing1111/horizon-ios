@@ -186,6 +186,16 @@ pub fn pick_layout() -> bool {
             completion: std::ptr::null_mut::<AnyObject>()
         ];
     }
+    // While the picker covers the app the game loop may stop drawing: keep the hang
+    // watchdog's heartbeat going until the picker is gone.
+    let _ = std::thread::Builder::new()
+        .name("ios-picker-beat".into())
+        .spawn(|| {
+            while OPEN.load(Ordering::Relaxed) {
+                crate::ios_crash::beat();
+                std::thread::sleep(std::time::Duration::from_millis(500));
+            }
+        });
     true
 }
 
