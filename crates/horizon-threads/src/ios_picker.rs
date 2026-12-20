@@ -6,7 +6,7 @@
 use objc2::runtime::{AnyObject, Bool, NSObject};
 use objc2::{ClassType, class, define_class, msg_send};
 use std::ffi::{CStr, CString, c_char};
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Set when the picker handed back a file: `layout-import.json` in the game folder is new.
 static PICKED: AtomicBool = AtomicBool::new(false);
