@@ -960,6 +960,9 @@ pub(super) struct Controls {
     controls_hidden: bool,
     /// Buttons switched on by a tap (toggleable); cleared when the world/screen changes.
     toggled: Vec<bool>,
+    /// A finger that went down on the hotbar's HUD in the world: its touch id, the slot under
+    /// it and where it started. A tap (ended without a drag) picks that slot, as Bedrock does.
+    hotbar_tap: Option<(u64, usize, [f64; 2])>,
 }
 
 impl Controls {
@@ -1126,6 +1129,15 @@ impl Controls {
             Key::HideControls => self.controls_hidden = !self.controls_hidden,
             Key::Keyboard => out.push(Out::Keyboard),
         }
+    }
+
+    /// Whether a finger at `at` (window pixels) would press a button of `layout` (or Esc) now.
+    pub(super) fn on_a_button(&self, at: [f64; 2], layout: &Layout, world: bool) -> bool {
+        if self.controls_hidden {
+            return false;
+        }
+        let p = [at[0] as f32, at[1] as f32];
+        inside(layout.escape, p) || self.key_at_visible(p, layout, world).is_some()
     }
 
     /// One touch event. `world` is whether the game holds the pointer (the player is in the
@@ -1383,7 +1395,30 @@ impl Controls {
     }
 }
 
+/// The hotbar slot (0..8) at GUI-pixel point `(x, y)` of a `w` by `h` GUI: the HUD's hotbar
+/// is 182 wide and 22 high at the bottom centre of the screen, its nine slots 20 wide.
+fn hotbar_slot_at(x: f32, y: f32, w: f32, h: f32) -> Option<usize> {
+    let left = (w / 2.0).floor() - 91.0;
+    let top = h - 22.0;
+    if x < left || x >= left + 182.0 || y < top || y > h {
+        return None;
+    }
+    Some((((x - left) / 20.0).floor() as i32).clamp(0, 8) as usize)
+}
+
 impl Game<'_> {
+    /// A tap on the hotbar's `slot` (0..8): the same as its number key, in the world.
+    fn pick_hotbar(&mut self, slot: usize) {
+        if self.screen != Screen::Playing || self.title.is_some() {
+            return;
+        }
+        if self.spectator() {
+            self.spectator_hotbar_key(slot as i32);
+        } else {
+            self.hotbar_presses.push(slot);
+        }
+    }
+
     /// Whether the fingers play the world (the game holds the pointer) or work a screen.
     fn touch_world(&self) -> bool {
         self.captured && self.title.is_none() && self.screen == Screen::Playing
@@ -1674,6 +1709,47 @@ impl Game<'_> {
             let chat_line = self.chat_open() && gui.1 >= batch.height - 16.0;
             self.touch.keyboard_hidden =
                 !(chat_line || super::pad_menu::field_at(&self.pad_visible_targets(), gui));
+        }
+        // Bedrock's hotbar: a tap on a slot picks it. Only a finger that went down on the bar
+        // and stayed put: a drag from there turns the view as ever, and a finger on a touch
+        // button is the button's. In the world only: a screen's pointer or a menu takes it.
+        if world && !self.ui.hide_gui {
+            let batch = HudBatch::new(size);
+            let gui = [
+                (at[0] as f32 - inset_left) / batch.scale,
+                (at[1] as f32 - inset_top) / batch.scale,
+            ];
+            match touch.phase {
+                TouchPhase::Started => {
+                    if let Some(slot) = hotbar_slot_at(gui[0], gui[1], batch.width, batch.height)
+                        && !self.touch.on_a_button(at, &layout, world)
+                    {
+                        self.touch.hotbar_tap = Some((touch.id, slot, at));
+                    }
+                }
+                TouchPhase::Moved => {
+                    if let Some((id, _, start)) = self.touch.hotbar_tap
+                        && id == touch.id
+                        && (at[0] - start[0]).hypot(at[1] - start[1])
+                            > f64::from(batch.scale) * 6.0
+                    {
+                        self.touch.hotbar_tap = None;
+                    }
+                }
+                TouchPhase::Ended => {
+                    if let Some((id, slot, _)) = self.touch.hotbar_tap.take()
+                        && id == touch.id
+                    {
+                        self.pick_hotbar(slot);
+                    }
+                }
+                TouchPhase::Cancelled => {
+                    if self.touch.hotbar_tap.is_some_and(|(id, ..)| id == touch.id) {
+                        self.touch.hotbar_tap = None;
+                    }
+                }
+                _ => {}
+            }
         }
         let outs = self
             .touch
