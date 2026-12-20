@@ -2559,7 +2559,12 @@ impl Game<'_> {
                 horizon_client::title::Mode::Launcher | horizon_client::title::Mode::LauncherHelp
             )
         }) {
-            layout.keys.retain(|k| k.menu && matches!(k.key, Key::Wheel(_)));
+            // The scroll wheel buttons and the virtual mouse's switch stay: with the mouse
+            // off on these pages nothing would show the pointer, and the switch would hide
+            // with the rest of the layout.
+            layout.keys.retain(|k| {
+                k.menu && matches!(k.key, Key::Wheel(_) | Key::VirtualMouse)
+            });
             layout.escape = [0.0, 0.0, 0.0, 0.0];
             layout.chat_keys.clear();
         }
