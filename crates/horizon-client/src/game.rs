@@ -12197,7 +12197,7 @@ impl Game<'_> {
             .enumerate()
             .map(|(i, m)| crate::title::ModRow {
                 title: m.title.clone(),
-                description: m.description.clone(),
+                description: horizon_client_render::mod_text::description(&m.id, &m.description),
                 problem: m.problem.clone(),
                 on: list.is_on(i),
                 dev: m.dev,

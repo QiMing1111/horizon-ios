@@ -1903,6 +1903,7 @@ fn tooltip_text(s: &Settings, wd: &Widget) -> Option<Text> {
                     .problem
                     .as_deref()
                     .unwrap_or(&installed.description);
+                let description = crate::mod_text::description(&installed.id, description);
                 Some(Text::literal(format!("{}\n{description}", installed.title)))
             }
             None => tip,

@@ -503,6 +503,10 @@ pub struct Title {
     launcher_panel: Option<LauncherPanel>,
     /// The page of that panel's list.
     launcher_page: usize,
+    /// The full text behind a row, shown in a small popup over the panel.
+    launcher_detail: Option<PanelDetail>,
+    /// Where the detail popup was last drawn, for its clicks.
+    detail_rects: Cell<DetailRects>,
 }
 pub(crate) struct Button {
     x: f32,
@@ -804,9 +808,15 @@ struct PanelRects {
     panel: [f32; 4],
     header: [f32; 4],
     close: [f32; 4],
+    /// The pager: `<` on the left, `>` on the right, drawn only when there is more than one page.
     prev: [f32; 4],
     next: [f32; 4],
+    pager: [f32; 4],
+    /// The line above the pager: the Mods hint, and at its right end the Logs panel's
+    /// "copy last lines" button.
     footer: [f32; 4],
+    /// The "copy last lines" button at the right end of the footer line.
+    tail: [f32; 4],
     rows: Vec<[f32; 4]>,
     start: usize,
     page: usize,
@@ -821,10 +831,11 @@ fn panel_rects(w: f32, h: f32, count: usize, page: usize) -> PanelRects {
     let panel = [px, py, pw, ph];
     let header = [px, py, pw, 32.0];
     let close = [px + pw - 32.0, py + 3.0, 26.0, 26.0];
-    let footer_h = 30.0;
+    let pager_h = 24.0;
+    let note_h = 18.0;
     let row_h = 30.0;
     let top = py + 32.0 + 6.0;
-    let avail = (ph - 32.0 - footer_h - 12.0).max(row_h);
+    let avail = (ph - 32.0 - pager_h - note_h - 12.0).max(row_h);
     let per = ((avail / row_h).floor() as usize).max(1);
     let pages = count.div_ceil(per).max(1);
     let page = page.min(pages - 1);
@@ -833,11 +844,108 @@ fn panel_rects(w: f32, h: f32, count: usize, page: usize) -> PanelRects {
     let rows = (0..shown)
         .map(|i| [px + 8.0, top + i as f32 * row_h, pw - 16.0, row_h - 2.0])
         .collect();
-    let fy = py + ph - footer_h + 2.0;
-    let prev = [px + 8.0, fy, 70.0, 24.0];
-    let next = [px + pw - 78.0, fy, 70.0, 24.0];
-    let footer = [px + 84.0, fy, pw - 168.0, 24.0];
-    PanelRects { panel, header, close, prev, next, footer, rows, start, page, pages }
+    let fy = py + ph - pager_h - 2.0;
+    let prev = [px + 8.0, fy, 54.0, 20.0];
+    let next = [px + pw - 62.0, fy, 54.0, 20.0];
+    let pager = [px + 64.0, fy, pw - 128.0, 20.0];
+    let footer = [px + 8.0, fy - note_h - 2.0, pw - 16.0, note_h];
+    let tail_w = (pw * 0.42).min(240.0);
+    let tail = [px + pw - 8.0 - tail_w, footer[1], tail_w, note_h];
+    PanelRects {
+        panel,
+        header,
+        close,
+        prev,
+        next,
+        pager,
+        footer,
+        tail,
+        rows,
+        start,
+        page,
+        pages,
+    }
+}
+
+/// The full text behind a row (or a row's details), shown in a small popup over the panel.
+#[derive(Clone, Debug)]
+struct PanelDetail {
+    title: String,
+    body: String,
+    /// The text the popup's Copy button copies (a log file's path).
+    copy: Option<String>,
+}
+
+/// Where the last detail popup was drawn, for its clicks.
+#[derive(Clone, Copy, Default)]
+struct DetailRects {
+    panel: [f32; 4],
+    close: [f32; 4],
+    copy: Option<[f32; 4]>,
+}
+
+/// The mod row's ON/OFF switch.
+fn mod_toggle_rect(r: [f32; 4]) -> [f32; 4] {
+    [r[0] + r[2] - 46.0, r[1] + 6.0, 36.0, 16.0]
+}
+
+/// The log row's Copy button.
+fn log_copy_rect(r: [f32; 4]) -> [f32; 4] {
+    [r[0] + r[2] - 92.0, r[1] + 5.0, 86.0, 20.0]
+}
+
+/// `text` cut to `max_w` pixels, ending in an ellipsis when it does not fit.
+fn fit_text(atlas: &HudAtlas, text: &str, max_w: f32) -> String {
+    if HudBatch::text_width(atlas, text) <= max_w {
+        return text.to_owned();
+    }
+    let dots = "…";
+    let dots_w = HudBatch::text_width(atlas, dots);
+    let mut out = String::new();
+    let mut used = 0.0;
+    let mut buf = [0u8; 4];
+    for ch in text.chars() {
+        let w = HudBatch::text_width(atlas, ch.encode_utf8(&mut buf));
+        if used + w + dots_w > max_w {
+            break;
+        }
+        out.push(ch);
+        used += w;
+    }
+    out.push_str(dots);
+    out
+}
+
+/// `text` broken into lines no wider than `max_w` pixels, at spaces where it can.
+fn wrap_text(atlas: &HudAtlas, text: &str, max_w: f32) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut buf = [0u8; 4];
+    for para in text.split('\n') {
+        let mut line = String::new();
+        let mut line_w = 0.0;
+        for ch in para.chars() {
+            let cw = HudBatch::text_width(atlas, ch.encode_utf8(&mut buf));
+            if line_w + cw > max_w && !line.is_empty() {
+                if let Some(pos) = line.rfind(' ') {
+                    let carry = line[pos + 1..].to_owned();
+                    let done = line[..pos].trim_end().to_owned();
+                    lines.push(done);
+                    line = carry;
+                    line_w = HudBatch::text_width(atlas, &line);
+                } else {
+                    lines.push(std::mem::take(&mut line));
+                    line_w = 0.0;
+                }
+            }
+            if line.is_empty() && ch == ' ' {
+                continue;
+            }
+            line.push(ch);
+            line_w += cw;
+        }
+        lines.push(line);
+    }
+    lines
 }
 
 impl Title {
@@ -873,14 +981,30 @@ impl Title {
                         "MOD がありません。.hmod ファイルを入れてください:",
                     );
                     batch.text(atlas, &t, g.panel[0] + 12.0, g.panel[1] + 58.0, dim, true);
-                    batch.text(atlas, dir, g.panel[0] + 12.0, g.panel[1] + 74.0, white, true);
+                    batch.text(
+                        atlas,
+                        &fit_text(atlas, dir, g.panel[2] - 24.0),
+                        g.panel[0] + 12.0,
+                        g.panel[1] + 74.0,
+                        white,
+                        true,
+                    );
                 }
                 for (i, r) in g.rows.iter().enumerate() {
                     let Some(m) = rows.get(g.start + i) else {
                         continue;
                     };
                     batch.fill(atlas, r[0], r[1], r[2], r[3], rgba(34, 38, 46, 235));
-                    batch.text(atlas, &m.title, r[0] + 8.0, r[1] + 4.0, white, true);
+                    let tb = mod_toggle_rect(*r);
+                    let max_w = tb[0] - (r[0] + 8.0) - 6.0;
+                    batch.text(
+                        atlas,
+                        &fit_text(atlas, &m.title, max_w),
+                        r[0] + 8.0,
+                        r[1] + 4.0,
+                        white,
+                        true,
+                    );
                     let sub = m.problem.clone().unwrap_or_else(|| m.description.clone());
                     if !sub.is_empty() {
                         let color = if m.problem.is_some() {
@@ -888,9 +1012,15 @@ impl Title {
                         } else {
                             dim
                         };
-                        batch.text(atlas, &sub, r[0] + 8.0, r[1] + 16.0, color, true);
+                        batch.text(
+                            atlas,
+                            &fit_text(atlas, &sub, max_w),
+                            r[0] + 8.0,
+                            r[1] + 16.0,
+                            color,
+                            true,
+                        );
                     }
-                    let tb = [r[0] + r[2] - 46.0, r[1] + 6.0, 36.0, 16.0];
                     let fill = if m.on {
                         rgba(70, 150, 90, 240)
                     } else {
@@ -908,17 +1038,17 @@ impl Title {
                 }
                 if !rows.is_empty() {
                     let note = ft(
-                        "Tap a mod to toggle it (restart to apply).",
-                        "点模组可开关（重启后生效）。",
-                        "Нажмите на мод, чтобы включить или выключить (после перезапуска).",
-                        "MOD をタップで切替（再起動後に適用）。",
+                        "Switch = on/off · tap text for full text (restart to apply).",
+                        "开关切换 · 点文字看全文（重启后生效）",
+                        "Переключатель — вкл/выкл · текст — полностью (перезапуск).",
+                        "スイッチで切替・文字をタップで全文（再起動後に適用）。",
                     );
                     l_text_center(
                         batch,
                         atlas,
-                        &note,
+                        &fit_text(atlas, &note, g.footer[2]),
                         g.footer[0] + g.footer[2] / 2.0,
-                        g.footer[1] + 6.0,
+                        g.footer[1] + 3.0,
                         dim,
                     );
                 }
@@ -933,42 +1063,156 @@ impl Title {
                         continue;
                     };
                     batch.fill(atlas, r[0], r[1], r[2], r[3], rgba(34, 38, 46, 235));
-                    batch.text(atlas, &l.name, r[0] + 8.0, r[1] + 4.0, white, true);
-                    batch.text(atlas, &l.path, r[0] + 8.0, r[1] + 16.0, dim, true);
+                    let cb = log_copy_rect(*r);
+                    let max_w = cb[0] - (r[0] + 8.0) - 6.0;
+                    batch.text(
+                        atlas,
+                        &fit_text(atlas, &l.name, max_w),
+                        r[0] + 8.0,
+                        r[1] + 4.0,
+                        white,
+                        true,
+                    );
+                    batch.text(
+                        atlas,
+                        &fit_text(atlas, &l.path, max_w),
+                        r[0] + 8.0,
+                        r[1] + 16.0,
+                        dim,
+                        true,
+                    );
+                    batch.fill(atlas, cb[0], cb[1], cb[2], cb[3], rgba(52, 57, 68, 240));
                     l_text_center(
                         batch,
                         atlas,
                         &ft("Copy", "复制", "Копировать", "コピー"),
-                        r[0] + r[2] - 34.0,
-                        r[1] + 8.0,
+                        cb[0] + cb[2] / 2.0,
+                        cb[1] + 6.0,
                         orange,
                     );
                 }
                 if !tail.is_empty() {
+                    l_panel(batch, atlas, g.tail, rgba(60, 64, 74, 240), rgba(255, 255, 255, 60));
                     l_text_center(
                         batch,
                         atlas,
-                        &ft(
-                            "Copy last lines",
-                            "复制最近日志",
-                            "Копировать последние строки",
-                            "最近のログをコピー",
+                        &fit_text(
+                            atlas,
+                            &ft(
+                                "Copy last lines",
+                                "复制最近日志",
+                                "Копировать последние строки",
+                                "最近のログをコピー",
+                            ),
+                            g.tail[2] - 8.0,
                         ),
-                        g.footer[0] + g.footer[2] / 2.0,
-                        g.footer[1] + 6.0,
+                        g.tail[0] + g.tail[2] / 2.0,
+                        g.tail[1] + 5.0,
                         white,
                     );
                 }
+                let hint = ft(
+                    "Tap a row for the full path",
+                    "点条目看完整路径",
+                    "Коснитесь строки — полный путь",
+                    "行をタップでパス全文",
+                );
+                let room = if tail.is_empty() {
+                    g.footer[2]
+                } else {
+                    g.tail[0] - g.footer[0] - 6.0
+                };
+                let hint = fit_text(atlas, &hint, room);
+                let hx = if tail.is_empty() {
+                    g.footer[0] + (g.footer[2] - HudBatch::text_width(atlas, &hint)) / 2.0
+                } else {
+                    g.footer[0] + 2.0
+                };
+                batch.text(atlas, &hint, hx, g.footer[1] + 3.0, dim, true);
             }
         }
         if g.pages > 1 {
             l_panel(batch, atlas, g.prev, rgba(60, 64, 74, 240), rgba(255, 255, 255, 60));
-            l_text_center(batch, atlas, "<", g.prev[0] + g.prev[2] / 2.0, g.prev[1] + 6.0, white);
+            l_text_center(batch, atlas, "<", g.prev[0] + g.prev[2] / 2.0, g.prev[1] + 5.0, white);
             l_panel(batch, atlas, g.next, rgba(60, 64, 74, 240), rgba(255, 255, 255, 60));
-            l_text_center(batch, atlas, ">", g.next[0] + g.next[2] / 2.0, g.next[1] + 6.0, white);
+            l_text_center(batch, atlas, ">", g.next[0] + g.next[2] / 2.0, g.next[1] + 5.0, white);
             let info = format!("{} / {}", g.page + 1, g.pages);
-            l_text_center(batch, atlas, &info, g.panel[0] + g.panel[2] / 2.0, g.panel[1] + g.panel[3] - 22.0, white);
+            l_text_center(
+                batch,
+                atlas,
+                &info,
+                g.pager[0] + g.pager[2] / 2.0,
+                g.pager[1] + 5.0,
+                white,
+            );
         }
+        if let Some(d) = &self.launcher_detail {
+            self.draw_launcher_detail(atlas, batch, w, h, d);
+        }
+    }
+
+    /// The small popup over the panel with a row's full text (a truncated mod description
+    /// or a log file's path).
+    fn draw_launcher_detail(
+        &self,
+        atlas: &HudAtlas,
+        batch: &mut HudBatch,
+        w: f32,
+        h: f32,
+        d: &PanelDetail,
+    ) {
+        batch.fill(atlas, 0.0, 0.0, w, h, rgba(0, 0, 0, 130));
+        let white = rgba(245, 245, 248, 255);
+        let orange = rgba(240, 138, 60, 255);
+        let pad = 12.0;
+        let pw = (w * 0.8).min(560.0);
+        let line_h = 11.0;
+        let header_h = 30.0;
+        let copy_h = if d.copy.is_some() { 28.0 } else { 0.0 };
+        let max_lines = (((h * 0.86 - header_h - copy_h - 18.0) / line_h).floor() as usize).max(1);
+        let mut lines = wrap_text(atlas, &d.body, pw - pad * 2.0);
+        if lines.len() > max_lines {
+            lines.truncate(max_lines);
+            if let Some(last) = lines.last_mut() {
+                let room = pw - pad * 2.0 - HudBatch::text_width(atlas, "…");
+                *last = format!("{}…", fit_text(atlas, last, room));
+            }
+        }
+        let ph = (header_h + lines.len() as f32 * line_h + copy_h + 12.0).min(h * 0.86);
+        let px = (w - pw) / 2.0;
+        let py = (h - ph) / 2.0;
+        let panel = [px, py, pw, ph];
+        l_panel(batch, atlas, panel, rgba(26, 29, 36, 252), rgba(255, 255, 255, 90));
+        batch.text(
+            atlas,
+            &fit_text(atlas, &d.title, pw - pad - 36.0),
+            px + pad,
+            py + 9.0,
+            orange,
+            true,
+        );
+        let close = [px + pw - 28.0, py + 4.0, 22.0, 22.0];
+        l_panel(batch, atlas, close, rgba(125, 50, 50, 240), rgba(255, 255, 255, 70));
+        l_text_center(batch, atlas, "X", close[0] + close[2] / 2.0, close[1] + 5.0, white);
+        for (i, line) in lines.iter().enumerate() {
+            batch.text(atlas, line, px + pad, py + header_h + i as f32 * line_h, white, true);
+        }
+        let copy = if d.copy.is_some() {
+            let r = [px + (pw - 96.0) / 2.0, py + ph - 26.0, 96.0, 20.0];
+            l_panel(batch, atlas, r, rgba(60, 64, 74, 240), rgba(255, 255, 255, 60));
+            l_text_center(
+                batch,
+                atlas,
+                &ft("Copy", "复制", "Копировать", "コピー"),
+                r[0] + r[2] / 2.0,
+                r[1] + 5.0,
+                orange,
+            );
+            Some(r)
+        } else {
+            None
+        };
+        self.detail_rects.set(DetailRects { panel, close, copy });
     }
 }
 
@@ -1148,6 +1392,7 @@ impl Title {
     pub fn open_mod_menu(&mut self, rows: Vec<ModRow>, dir: String) {
         self.launcher_panel = Some(LauncherPanel::Mods { rows, dir });
         self.launcher_page = 0;
+        self.launcher_detail = None;
     }
     /// Replaces the mod rows (after a toggle).
     pub fn update_mod_rows(&mut self, rows: Vec<ModRow>) {
@@ -1159,6 +1404,7 @@ impl Title {
     pub fn open_export_logs(&mut self, rows: Vec<LogRow>, tail: String) {
         self.launcher_panel = Some(LauncherPanel::Logs { rows, tail });
         self.launcher_page = 0;
+        self.launcher_detail = None;
     }
     pub fn with_user(mut self, name: impl FnOnce() -> String) -> Self {
         if self.splash_you {
@@ -1214,6 +1460,8 @@ impl Title {
             erase_check: Cell::new([0.0; 4]),
             launcher_panel: None,
             launcher_page: 0,
+            launcher_detail: None,
+            detail_rects: Cell::new(DetailRects::default()),
             open_request: None,
             toast: None,
             icons: RefCell::new(std::collections::HashMap::new()),
@@ -3781,6 +4029,20 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
     /// Navigation buttons can return `Action::None` while still sounding.
     /// A click on the launcher's overlay panel; `None` when no panel is open.
     fn panel_click(&mut self, x: f32, y: f32, (w, h): (f32, f32)) -> Option<(Action, bool)> {
+        if let Some(d) = self.launcher_detail.clone() {
+            let r = self.detail_rects.get();
+            if l_inside(r.close, (x, y)) || !l_inside(r.panel, (x, y)) {
+                self.launcher_detail = None;
+                return Some((Action::None, true));
+            }
+            if let Some(c) = r.copy
+                && l_inside(c, (x, y))
+                && let Some(text) = d.copy
+            {
+                return Some((Action::CopyText(text), true));
+            }
+            return Some((Action::None, true));
+        }
         let count = match self.launcher_panel.as_ref()? {
             LauncherPanel::Mods { rows, .. } => rows.len(),
             LauncherPanel::Logs { rows, .. } => rows.len(),
@@ -3788,6 +4050,7 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
         let g = panel_rects(w, h, count, self.launcher_page);
         if l_inside(g.close, (x, y)) || !l_inside(g.panel, (x, y)) {
             self.launcher_panel = None;
+            self.launcher_detail = None;
             return Some((Action::None, true));
         }
         if g.pages > 1 {
@@ -3800,7 +4063,7 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
                 return Some((Action::None, true));
             }
         }
-        if l_inside(g.footer, (x, y))
+        if l_inside(g.tail, (x, y))
             && let Some(LauncherPanel::Logs { tail, .. }) = self.launcher_panel.as_ref()
         {
             let tail = tail.clone();
@@ -3812,16 +4075,66 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
             }
             match self.launcher_panel.as_ref() {
                 Some(LauncherPanel::Mods { rows, .. }) => {
-                    if let Some(m) = rows.get(g.start + i)
-                        && !m.dev
-                    {
-                        return Some((Action::ToggleMod(g.start + i), true));
+                    let Some(m) = rows.get(g.start + i) else {
+                        return Some((Action::None, true));
+                    };
+                    if l_inside(mod_toggle_rect(*r), (x, y)) {
+                        if !m.dev {
+                            return Some((Action::ToggleMod(g.start + i), true));
+                        }
+                    } else {
+                        let mut body = if m.description.is_empty() {
+                            ft("No description.", "没有说明。", "Описания нет.", "説明はありません。")
+                        } else {
+                            m.description.clone()
+                        };
+                        if let Some(p) = &m.problem {
+                            body.push_str("\n\n");
+                            body.push_str(p);
+                        }
+                        body.push_str("\n\n");
+                        if m.dev {
+                            body.push_str(&ft(
+                                "State: always on (development mod).",
+                                "状态：始终开启（开发模组）。",
+                                "Состояние: всегда включён (отладочный мод).",
+                                "状態: 常にオン（開発用 MOD）。",
+                            ));
+                        } else {
+                            let state = if m.on {
+                                ft("ON", "开", "ВКЛ", "オン")
+                            } else {
+                                ft("OFF", "关", "ВЫКЛ", "オフ")
+                            };
+                            body.push_str(&format!(
+                                "{}: {state}",
+                                ft("State", "状态", "Состояние", "状態")
+                            ));
+                        }
+                        self.launcher_detail = Some(PanelDetail {
+                            title: m.title.clone(),
+                            body,
+                            copy: None,
+                        });
                     }
                 }
                 Some(LauncherPanel::Logs { rows, .. }) => {
-                    if let Some(l) = rows.get(g.start + i) {
+                    let Some(l) = rows.get(g.start + i) else {
+                        return Some((Action::None, true));
+                    };
+                    if l_inside(log_copy_rect(*r), (x, y)) {
                         return Some((Action::CopyText(l.path.clone()), true));
                     }
+                    self.launcher_detail = Some(PanelDetail {
+                        title: l.name.clone(),
+                        body: format!(
+                            "{}\n\n{}: {} B",
+                            l.path,
+                            ft("Size", "大小", "Размер", "サイズ"),
+                            l.size
+                        ),
+                        copy: Some(l.path.clone()),
+                    });
                 }
                 None => {}
             }

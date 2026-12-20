@@ -64,6 +64,7 @@ pub mod mesher;
 pub mod minimap;
 pub mod mipmap;
 pub mod mod_list;
+pub mod mod_text;
 pub mod model_library;
 pub mod models;
 pub mod multiline_edit;
