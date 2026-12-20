@@ -2353,7 +2353,13 @@ impl OptionsUi {
                     .append(" <")
                     .with_color(text::YELLOW);
             }
-            let caption = button(0.0, 0.0, 150.0, Text::literal(label.clone()), Act::None);
+            let caption = button(
+                0.0,
+                0.0,
+                150.0,
+                Text::literal(crate::mod_text::label(label)),
+                Act::None,
+            );
             let change = button(0.0, 0.0, 150.0, message, Act::NativeKey(i, k));
             rows.push(Row::Buttons(inactive(caption), Some(change)));
         }
@@ -2362,7 +2368,7 @@ impl OptionsUi {
                 0.0,
                 0.0,
                 310.0,
-                Text::literal(label.clone()),
+                Text::literal(crate::mod_text::label(label)),
                 Act::NativeButton(i, b),
             );
             rows.push(Row::Buttons(widget, None));

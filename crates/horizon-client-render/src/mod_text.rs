@@ -368,3 +368,1009 @@ pub fn description(id: &str, english: &str) -> String {
         (*ja).to_owned()
     }
 }
+
+/// The mods' own settings-page text (Options > Mods > a mod's page: key rows and buttons)
+/// and the short values those buttons show, in 简体中文, Русский and 日本語:
+/// `(English, 中文, Русский, 日本語)`.
+const UI_TEXT: &[(&str, &str, &str, &str)] = &[
+    (
+        "3D layers within",
+        "3D 层范围",
+        "3D-слои в радиусе",
+        "3Dレイヤーの範囲",
+    ),
+    (
+        "Accurate placement",
+        "精准放置",
+        "Точная установка",
+        "正確な設置",
+    ),
+    (
+        "Allowed on servers",
+        "允许在服务器使用",
+        "Разрешено на серверах",
+        "サーバーでも有効",
+    ),
+    (
+        "Animation",
+        "动画",
+        "Анимация",
+        "アニメーション",
+    ),
+    (
+        "Aqua",
+        "青",
+        "Бирюзовый",
+        "水色",
+    ),
+    (
+        "Arc",
+        "弧度",
+        "Дуга",
+        "弧",
+    ),
+    (
+        "Auto-Refill Hand Stack",
+        "自动补满手持",
+        "Автодополнение в руке",
+        "手持ちの自動補充",
+    ),
+    (
+        "Background",
+        "背景",
+        "Фон",
+        "背景",
+    ),
+    (
+        "Background Box",
+        "背景框",
+        "Фон блока",
+        "背景ボックス",
+    ),
+    (
+        "Block states",
+        "方块状态",
+        "Состояния блока",
+        "ブロックの状態",
+    ),
+    (
+        "Blur yourself",
+        "模糊自己",
+        "Размывать себя",
+        "自分もぼかす",
+    ),
+    (
+        "Bookmark item",
+        "收藏物品",
+        "Добавить в закладки",
+        "アイテムを登録",
+    ),
+    (
+        "Bottom left",
+        "左下",
+        "Снизу слева",
+        "左下",
+    ),
+    (
+        "Bottom right",
+        "右下",
+        "Снизу справа",
+        "右下",
+    ),
+    (
+        "Bottom-Left",
+        "左下",
+        "Снизу слева",
+        "左下",
+    ),
+    (
+        "Bottom-Right",
+        "右下",
+        "Снизу справа",
+        "右下",
+    ),
+    (
+        "Box background",
+        "背景框",
+        "Фон блока",
+        "背景ボックス",
+    ),
+    (
+        "Brackets [ + ]",
+        "方括号 [ + ]",
+        "Скобки [ + ]",
+        "ブラケット [ + ]",
+    ),
+    (
+        "By shutter",
+        "按快门",
+        "По затвору",
+        "シャッターに従う",
+    ),
+    (
+        "Camera motion",
+        "镜头运动",
+        "Движение камеры",
+        "カメラの動き",
+    ),
+    (
+        "Center Dot",
+        "中心点",
+        "Точка в центре",
+        "中央ドット",
+    ),
+    (
+        "Chat Animation Settings...",
+        "聊天动画设置…",
+        "Настройки анимации чата…",
+        "チャットアニメーション設定…",
+    ),
+    (
+        "Chat heads",
+        "聊天头像",
+        "Головы в чате",
+        "チャットの顔",
+    ),
+    (
+        "Chevron",
+        "箭头",
+        "Шеврон",
+        "山形",
+    ),
+    (
+        "Cinematic Interaction Settings...",
+        "电影化交互设置…",
+        "Настройки Cinematic Interactions…",
+        "シネマティック操作設定…",
+    ),
+    (
+        "Clicks per second",
+        "每秒点击",
+        "Кликов в секунду",
+        "毎秒クリック数",
+    ),
+    (
+        "Clouds a hit",
+        "每次命中血云",
+        "Облаков за удар",
+        "ヒットごとの雲",
+    ),
+    (
+        "Color",
+        "颜色",
+        "Цвет",
+        "色",
+    ),
+    (
+        "Compact (Icon + Timer)",
+        "紧凑（图标+计时）",
+        "Компактный (значок + таймер)",
+        "コンパクト（アイコン＋時間）",
+    ),
+    (
+        "Container contents",
+        "容器内容",
+        "Содержимое контейнера",
+        "コンテナの中身",
+    ),
+    (
+        "Cooldown Bar",
+        "冷却条",
+        "Полоса перезарядки",
+        "クールダウンバー",
+    ),
+    (
+        "Coordinates",
+        "坐标",
+        "Координаты",
+        "座標",
+    ),
+    (
+        "Corner",
+        "角落",
+        "Угол",
+        "隅",
+    ),
+    (
+        "Create waypoint",
+        "创建路径点",
+        "Создать метку",
+        "ウェイポイント作成",
+    ),
+    (
+        "Creative Fly Speed Boost",
+        "创造飞行速度加成",
+        "Ускорение полёта в креативе",
+        "クリエイティブ飛行速度ブースト",
+    ),
+    (
+        "Creatures",
+        "生物",
+        "Существа",
+        "エンティティ",
+    ),
+    (
+        "Crop growth",
+        "作物生长",
+        "Рост посева",
+        "作物の成長",
+    ),
+    (
+        "Crosshair Indicator",
+        "准星指示器",
+        "Индикатор прицела",
+        "クロスヘアインジケーター",
+    ),
+    (
+        "Custom gamma",
+        "自定义亮度",
+        "Своя гамма",
+        "カスタムガンマ",
+    ),
+    (
+        "Cycle sort mode",
+        "切换排序模式",
+        "Сменить режим сортировки",
+        "並べ替えモード切替",
+    ),
+    (
+        "Damage sizes the burst",
+        "伤害决定喷溅量",
+        "Урон задаёт силу брызг",
+        "ダメージで飛散量を変化",
+    ),
+    (
+        "Diamond",
+        "菱形",
+        "Ромб",
+        "ダイヤ",
+    ),
+    (
+        "Display Mode",
+        "显示模式",
+        "Режим показа",
+        "表示モード",
+    ),
+    (
+        "Display Style",
+        "显示样式",
+        "Стиль отображения",
+        "表示スタイル",
+    ),
+    (
+        "Drawn within",
+        "绘制范围",
+        "Дальность отрисовки",
+        "描画距離",
+    ),
+    (
+        "Droplets a hit",
+        "每次命中血滴",
+        "Капель за удар",
+        "ヒットごとの血滴",
+    ),
+    (
+        "Droplets are block crumbs",
+        "血滴用方块碎屑",
+        "Капли как обломки блоков",
+        "血滴をブロック片に",
+    ),
+    (
+        "Durability",
+        "耐久",
+        "Прочность",
+        "耐久値",
+    ),
+    (
+        "Duration Progress Bars",
+        "时长进度条",
+        "Полосы длительности",
+        "残り時間バー",
+    ),
+    (
+        "Each mob's own colour",
+        "各生物自身颜色",
+        "Свой цвет каждого моба",
+        "モブごとの色",
+    ),
+    (
+        "Exposure",
+        "曝光",
+        "Экспозиция",
+        "露光",
+    ),
+    (
+        "Freelook key",
+        "自由视角按键",
+        "Клавиша Freelook",
+        "フリールックキー",
+    ),
+    (
+        "Full (Name + Timer)",
+        "完整（名称+计时）",
+        "Полный (имя + таймер)",
+        "フル（名前＋時間）",
+    ),
+    (
+        "Fullbright",
+        "全亮",
+        "Fullbright",
+        "フルブライト",
+    ),
+    (
+        "Gamma",
+        "亮度",
+        "Гамма",
+        "ガンマ",
+    ),
+    (
+        "Gold",
+        "金",
+        "Золотой",
+        "金",
+    ),
+    (
+        "Green",
+        "绿",
+        "Зелёный",
+        "緑",
+    ),
+    (
+        "HUD Action Notifications",
+        "HUD 操作提示",
+        "Уведомления действий на HUD",
+        "HUD操作通知",
+    ),
+    (
+        "HUD Position",
+        "HUD 位置",
+        "Позиция на HUD",
+        "HUD位置",
+    ),
+    (
+        "HUD notification",
+        "HUD 提示",
+        "Уведомление на HUD",
+        "HUD通知",
+    ),
+    (
+        "Hand items",
+        "手持物品",
+        "Предметы в руке",
+        "手持ちアイテム",
+    ),
+    (
+        "Hardness and tool",
+        "硬度和工具",
+        "Твёрдость и инструмент",
+        "硬さと道具",
+    ),
+    (
+        "Inventory Profiles",
+        "物品栏配置",
+        "Inventory Profiles",
+        "Inventory Profiles",
+    ),
+    (
+        "Item icon",
+        "物品图标",
+        "Значок предмета",
+        "アイテムアイコン",
+    ),
+    (
+        "Labels",
+        "标签",
+        "Подписи",
+        "ラベル",
+    ),
+    (
+        "Large",
+        "大",
+        "Большая",
+        "大",
+    ),
+    (
+        "Light Overlay (F7)",
+        "光照覆盖 (F7)",
+        "Light Overlay (F7)",
+        "ライトオーバーレイ (F7)",
+    ),
+    (
+        "List panel",
+        "列表面板",
+        "Панель списка",
+        "リストパネル",
+    ),
+    (
+        "Longest blur",
+        "最长模糊",
+        "Макс. размытие",
+        "最大ブラー",
+    ),
+    (
+        "Markers",
+        "标记",
+        "Метки",
+        "マーカー",
+    ),
+    (
+        "Medium",
+        "中",
+        "Средняя",
+        "中",
+    ),
+    (
+        "Minimum and 1% low",
+        "最低帧和 1% low",
+        "Минимум и 1% low",
+        "最小と 1% low",
+    ),
+    (
+        "Mist a hit",
+        "每次命中血雾",
+        "Дымки за удар",
+        "ヒットごとの霧",
+    ),
+    (
+        "Motion blur",
+        "动态模糊",
+        "Размытие движения",
+        "モーションブラー",
+    ),
+    (
+        "Movement Status HUD",
+        "移动状态 HUD",
+        "HUD состояния движения",
+        "移動状態HUD",
+    ),
+    (
+        "Moving things",
+        "移动物体",
+        "Движущиеся объекты",
+        "動く物体",
+    ),
+    (
+        "No limit",
+        "无限制",
+        "Без ограничений",
+        "制限なし",
+    ),
+    (
+        "NoFog",
+        "去雾",
+        "NoFog",
+        "NoFog",
+    ),
+    (
+        "NoFog in water & lava",
+        "水下和岩浆去雾",
+        "NoFog в воде и лаве",
+        "水・溶岩でも NoFog",
+    ),
+    (
+        "OFF",
+        "关",
+        "ВЫКЛ",
+        "オフ",
+    ),
+    (
+        "ON",
+        "开",
+        "ВКЛ",
+        "オン",
+    ),
+    (
+        "Open Beautiful Day Counter settings",
+        "打开 Beautiful Day Counter 设置",
+        "Настройки Beautiful Day Counter",
+        "Beautiful Day Counter の設定を開く",
+    ),
+    (
+        "Open the server browser",
+        "打开服务器浏览器",
+        "Открыть браузер серверов",
+        "サーバーブラウザを開く",
+    ),
+    (
+        "Open timer folder",
+        "打开计时器文件夹",
+        "Открыть папку таймера",
+        "タイマーフォルダを開く",
+    ),
+    (
+        "Particles a tick",
+        "每刻粒子",
+        "Частиц за тик",
+        "1ティックの粒子",
+    ),
+    (
+        "Personal best",
+        "个人最佳",
+        "Личный рекорд",
+        "自己ベスト",
+    ),
+    (
+        "Position",
+        "位置",
+        "Положение",
+        "位置",
+    ),
+    (
+        "Quality",
+        "质量",
+        "Качество",
+        "品質",
+    ),
+    (
+        "Quick-Stack to Chest (G)",
+        "快速存入箱子 (G)",
+        "Быстрый сброс в сундук (G)",
+        "チェストへクイックスタック (G)",
+    ),
+    (
+        "Quick-Stack to Container",
+        "快速存入容器",
+        "Быстрый сброс в контейнер",
+        "コンテナへクイックスタック",
+    ),
+    (
+        "Reach",
+        "触及距离",
+        "Досягаемость",
+        "リーチ",
+    ),
+    (
+        "Render layer down",
+        "投影层下移",
+        "Слой схемы вниз",
+        "レイヤーを下へ",
+    ),
+    (
+        "Render layer up",
+        "投影层上移",
+        "Слой схемы вверх",
+        "レイヤーを上へ",
+    ),
+    (
+        "Reset timer",
+        "重置计时器",
+        "Сбросить таймер",
+        "タイマーをリセット",
+    ),
+    (
+        "Reset to defaults",
+        "恢复默认",
+        "Сбросить по умолчанию",
+        "既定に戻す",
+    ),
+    (
+        "Round",
+        "圆形",
+        "Круглая",
+        "円形",
+    ),
+    (
+        "Scan Radius",
+        "扫描半径",
+        "Радиус сканирования",
+        "スキャン範囲",
+    ),
+    (
+        "Schematics menu",
+        "投影菜单",
+        "Меню схем",
+        "設計図メニュー",
+    ),
+    (
+        "Shape",
+        "形状",
+        "Форма",
+        "形",
+    ),
+    (
+        "Show Active HUD Badge",
+        "显示 HUD 标记",
+        "Показывать значок на HUD",
+        "HUDバッジを表示",
+    ),
+    (
+        "Show Safe Blocks (Green)",
+        "显示安全方块（绿色）",
+        "Показывать безопасные (зелёные)",
+        "安全ブロック表示（緑）",
+    ),
+    (
+        "Show motion",
+        "显示运动",
+        "Показывать движение",
+        "動きを表示",
+    ),
+    (
+        "Show recipes",
+        "查看配方",
+        "Показать рецепты",
+        "レシピを表示",
+    ),
+    (
+        "Show stack count",
+        "显示堆叠数量",
+        "Показывать количество",
+        "スタック数を表示",
+    ),
+    (
+        "Show uses",
+        "查看用途",
+        "Показать применение",
+        "用途を表示",
+    ),
+    (
+        "Show your own head",
+        "显示自己的头像",
+        "Показывать свою голову",
+        "自分の顔も表示",
+    ),
+    (
+        "Shutter",
+        "快门",
+        "Затвор",
+        "シャッター",
+    ),
+    (
+        "Size",
+        "大小",
+        "Размер",
+        "サイズ",
+    ),
+    (
+        "Slower turning",
+        "降低转向速度",
+        "Замедлить поворот",
+        "旋回を遅く",
+    ),
+    (
+        "Small",
+        "小",
+        "Маленькая",
+        "小",
+    ),
+    (
+        "Smooth transition",
+        "平滑过渡",
+        "Плавный переход",
+        "滑らかな遷移",
+    ),
+    (
+        "Smooth zoom",
+        "平滑缩放",
+        "Плавное приближение",
+        "滑らかなズーム",
+    ),
+    (
+        "Sneak State",
+        "潜行状态",
+        "Состояние крадучести",
+        "スニーク状態",
+    ),
+    (
+        "Sort",
+        "整理",
+        "Сортировка",
+        "整理",
+    ),
+    (
+        "Sort Inventory / Container",
+        "整理物品栏/容器",
+        "Сортировать инвентарь/контейнер",
+        "インベントリ/コンテナを整理",
+    ),
+    (
+        "Sort Mode",
+        "排序模式",
+        "Режим сортировки",
+        "並べ替えモード",
+    ),
+    (
+        "Sort Order",
+        "排序方式",
+        "Порядок сортировки",
+        "並べ替え順",
+    ),
+    (
+        "Sort the inventory",
+        "整理物品栏",
+        "Сортировать инвентарь",
+        "インベントリを整理",
+    ),
+    (
+        "Spawn Threshold",
+        "刷怪阈值",
+        "Порог спавна",
+        "スポーン閾値",
+    ),
+    (
+        "Speed",
+        "速度",
+        "Скорость",
+        "速度",
+    ),
+    (
+        "Spread",
+        "扩散",
+        "Разброс",
+        "広がり",
+    ),
+    (
+        "Sprint State",
+        "疾跑状态",
+        "Состояние бега",
+        "ダッシュ状態",
+    ),
+    (
+        "Square",
+        "方形",
+        "Квадратная",
+        "四角",
+    ),
+    (
+        "Starting zoom",
+        "起始缩放",
+        "Начальное приближение",
+        "開始ズーム",
+    ),
+    (
+        "Status Effect HUD",
+        "状态效果 HUD",
+        "Status Effect HUD",
+        "ステータス効果HUD",
+    ),
+    (
+        "Style",
+        "样式",
+        "Стиль",
+        "スタイル",
+    ),
+    (
+        "Text Color",
+        "文字颜色",
+        "Цвет текста",
+        "文字色",
+    ),
+    (
+        "The killing blow throws",
+        "致命一击倍数",
+        "Множитель смертельного удара",
+        "止めの一撃の倍率",
+    ),
+    (
+        "Through walls",
+        "穿墙",
+        "Сквозь стены",
+        "壁抜け",
+    ),
+    (
+        "Timer shown",
+        "显示计时器",
+        "Показывать таймер",
+        "タイマー表示",
+    ),
+    (
+        "Toggle Crosshair Indicator",
+        "切换准星指示器",
+        "Переключить индикатор прицела",
+        "クロスヘア表示を切替",
+    ),
+    (
+        "Toggle Fullbright",
+        "切换全亮",
+        "Переключить Fullbright",
+        "フルブライト切替",
+    ),
+    (
+        "Toggle Light Overlay",
+        "切换光照覆盖",
+        "Переключить Light Overlay",
+        "ライトオーバーレイ切替",
+    ),
+    (
+        "Toggle Living Camera",
+        "切换动态镜头",
+        "Переключить Living Camera",
+        "Living Camera切替",
+    ),
+    (
+        "Toggle NoFog",
+        "切换去雾",
+        "Переключить NoFog",
+        "NoFog切替",
+    ),
+    (
+        "Toggle Sneak",
+        "切换潜行",
+        "Переключить крадучесть",
+        "スニーク切替",
+    ),
+    (
+        "Toggle Sprint",
+        "切换疾跑",
+        "Переключить бег",
+        "ダッシュ切替",
+    ),
+    (
+        "Toggle Sprint Mod",
+        "切换疾跑模组",
+        "Мод переключения бега",
+        "トグルスプリントMOD",
+    ),
+    (
+        "Toggle accurate placement",
+        "切换精准放置",
+        "Переключить точную установку",
+        "正確な設置を切替",
+    ),
+    (
+        "Toggle durability numbers",
+        "切换耐久数值",
+        "Переключить цифры прочности",
+        "耐久値表示を切替",
+    ),
+    (
+        "Toggle freecam",
+        "切换自由视角",
+        "Переключить свободную камеру",
+        "フリーカメラ切替",
+    ),
+    (
+        "Toggle fullbright",
+        "切换全亮",
+        "Переключить Fullbright",
+        "フルブライト切替",
+    ),
+    (
+        "Toggled ON",
+        "开（已切换）",
+        "ВКЛ (переключено)",
+        "オン（切替）",
+    ),
+    (
+        "Tool Break Protection",
+        "工具损坏保护",
+        "Защита инструмента от поломки",
+        "道具破壊防止",
+    ),
+    (
+        "Top left",
+        "左上",
+        "Сверху слева",
+        "左上",
+    ),
+    (
+        "Top right",
+        "右上",
+        "Сверху справа",
+        "右上",
+    ),
+    (
+        "Top-Left",
+        "左上",
+        "Сверху слева",
+        "左上",
+    ),
+    (
+        "Top-Right",
+        "右上",
+        "Сверху справа",
+        "右上",
+    ),
+    (
+        "Turn with the player",
+        "随玩家旋转",
+        "Вращать за игроком",
+        "プレイヤーに合わせて回転",
+    ),
+    (
+        "UI Sort Buttons",
+        "界面排序按钮",
+        "Кнопки сортировки",
+        "UI並べ替えボタン",
+    ),
+    (
+        "Vanilla Sprint Key Toggles",
+        "原版疾跑键切换",
+        "Клавиша бега переключает",
+        "バニラのダッシュキーで切替",
+    ),
+    (
+        "Waypoint list",
+        "路径点列表",
+        "Список меток",
+        "ウェイポイント一覧",
+    ),
+    (
+        "White",
+        "白",
+        "Белый",
+        "白",
+    ),
+    (
+        "Wounds a tick",
+        "每刻伤口",
+        "Ран за тик",
+        "1ティックの傷",
+    ),
+    (
+        "Zoom",
+        "缩放",
+        "Приближение",
+        "ズーム",
+    ),
+    (
+        "Zoom key",
+        "缩放按键",
+        "Клавиша приближения",
+        "ズームキー",
+    ),
+];
+
+/// `text` in `code`'s language from [`UI_TEXT`], or none when it is not there.
+fn ui_text(text: &str, code: &str) -> Option<String> {
+    let (_, zh, ru, ja) = UI_TEXT.iter().find(|(en, ..)| *en == text)?;
+    Some(
+        if code.starts_with("zh") {
+            *zh
+        } else if code.starts_with("ru") {
+            *ru
+        } else {
+            *ja
+        }
+        .to_owned(),
+    )
+}
+
+/// A count with a unit, as the settings buttons show it: `8 blocks`, `16 ms`, `12 samples`.
+fn count_text(value: &str, code: &str) -> Option<String> {
+    let zh = code.starts_with("zh");
+    let ru = code.starts_with("ru");
+    let (n, unit) = [
+        (" blocks per pixel", ("每像素 {} 格", "{} бл/пиксель", "1ピクセル {} ブロック")),
+        (" blocks per tick", ("{} 格/刻", "{} бл/тик", "{} ブロック/ティック")),
+        (" blocks", ("{} 格", "{} блоков", "{} ブロック")),
+        (" Blocks", ("{} 格", "{} блоков", "{} ブロック")),
+        (" samples", ("{} 采样", "{} выборок", "{} サンプル")),
+        (" ms", ("{} 毫秒", "{} мс", "{} ms")),
+        (" px", ("{} 像素", "{} пкс", "{} px")),
+    ]
+    .iter()
+    .find_map(|(suffix, forms)| value.strip_suffix(suffix).map(|n| (n, *forms)))?;
+    Some(if zh {
+        unit.0.replace("{}", n)
+    } else if ru {
+        unit.1.replace("{}", n)
+    } else {
+        unit.2.replace("{}", n)
+    })
+}
+
+/// A value shown after `Label: ` on a mod's settings button: a known word, or a count
+/// with its unit.
+fn value_text(value: &str, code: &str) -> String {
+    ui_text(value, code).or_else(|| count_text(value, code)).unwrap_or_else(|| value.to_owned())
+}
+
+/// One of the mods' settings-page labels (a key row's name or a button's text) in the
+/// player's language. A button's `Label: value` keeps its value (ON/OFF, a count and its
+/// unit, ...) translated; anything not known stays as the mod wrote it.
+pub fn label(text: &str) -> String {
+    let code = crate::lang::code();
+    if !(code.starts_with("zh") || code.starts_with("ru") || code.starts_with("ja")) {
+        return text.to_owned();
+    }
+    if let Some(found) = ui_text(text, &code) {
+        return found;
+    }
+    if let Some((head, value)) = text.split_once(": ")
+        && let Some(head) = ui_text(head, &code)
+    {
+        return format!("{head}: {}", value_text(value, &code));
+    }
+    text.to_owned()
+}
