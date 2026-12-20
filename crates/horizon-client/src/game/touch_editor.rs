@@ -954,26 +954,21 @@ impl Editor {
                 if let Some(&(item, _)) = more_items(size).iter().find(|(_, r)| inside(*r, at)) {
                     match item {
                         MoreItem::ImportFile => {
-                            if let Ok(text) = std::fs::read_to_string("layout-import.json")
-                                && let Some((layouts, active, names)) =
-                                    super::touch::import_layouts_json(&text, defaults)
+                            // iOS: the system file picker; the file picked is copied over
+                            // layout-import.json and imported once the picker closes.
+                            #[cfg(target_os = "ios")]
                             {
-                                self.push_undo();
-                                self.apply_import(layouts, active, names, defaults);
-                                self.toast(tr4(
-                                    "Imported",
-                                    "已导入",
-                                    "Импортировано",
-                                    "インポートしました",
-                                ));
-                            } else {
-                                self.toast(tr4(
-                                    "layout-import.json not found or invalid",
-                                    "找不到 layout-import.json 或格式不对",
-                                    "layout-import.json не найден или неверен",
-                                    "layout-import.json がないか壊れています",
-                                ));
+                                if horizon_threads::ios_picker::pick_layout() {
+                                    self.toast(tr4(
+                                        "Choose a layout file",
+                                        "选择键位文件",
+                                        "Выберите файл раскладки",
+                                        "レイアウトファイルを選択",
+                                    ));
+                                    return;
+                                }
                             }
+                            self.import_file(defaults);
                         }
                         MoreItem::ExportFile => {
                             let text = super::touch::export_layouts_json(
@@ -1380,6 +1375,38 @@ impl Editor {
             self.snapshot = Some((i, b));
             self.inspector_open = true;
             self.panel_pos = None;
+        }
+    }
+
+    /// "Import File": the layouts in `layout-import.json` (in the game folder), when it reads.
+    fn import_file(&mut self, defaults: &HudLayout) {
+        if let Ok(text) = std::fs::read_to_string("layout-import.json")
+            && let Some((layouts, active, names)) = super::touch::import_layouts_json(&text, defaults)
+        {
+            self.push_undo();
+            self.apply_import(layouts, active, names, defaults);
+            self.toast(tr4(
+                "Imported",
+                "已导入",
+                "Импортировано",
+                "インポートしました",
+            ));
+        } else {
+            self.toast(tr4(
+                "layout-import.json not found or invalid",
+                "找不到 layout-import.json 或格式不对",
+                "layout-import.json не найден или неверен",
+                "layout-import.json がないか壊れています",
+            ));
+        }
+    }
+
+    /// iOS: a layout file was chosen in the system file picker (the picker's delegate copied
+    /// it over `layout-import.json`): import it, as Import File does.
+    #[cfg(target_os = "ios")]
+    pub(super) fn poll_picked_file(&mut self, defaults: &HudLayout) {
+        if horizon_threads::ios_picker::take_picked() {
+            self.import_file(defaults);
         }
     }
 

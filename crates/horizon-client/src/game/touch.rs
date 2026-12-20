@@ -1767,6 +1767,16 @@ impl Game<'_> {
         if let Some(editor) = &mut self.touch.editor {
             editor.tick(Instant::now());
         }
+        // iOS: a layout file chosen in the system file picker imports as soon as it is back.
+        #[cfg(target_os = "ios")]
+        {
+            if let Some(size) = self.touch_size() {
+                let defaults = self.default_hud(size);
+                if let Some(editor) = &mut self.touch.editor {
+                    editor.poll_picked_file(&defaults);
+                }
+            }
+        }
         let Some(size) = self.touch_size() else {
             return;
         };

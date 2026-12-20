@@ -13,6 +13,8 @@ pub mod ios_keyboard;
 #[cfg(target_os = "ios")]
 pub mod ios_pasteboard;
 #[cfg(target_os = "ios")]
+pub mod ios_picker;
+#[cfg(target_os = "ios")]
 pub mod ios_url;
 pub mod capped;
 pub mod heap_census;
