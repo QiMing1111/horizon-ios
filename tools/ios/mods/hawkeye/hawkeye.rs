@@ -100,7 +100,7 @@ static GEN: AtomicU64 = AtomicU64::new(1);
 static BLOCK_NAMES: Mutex<Option<Vec<String>>> = Mutex::new(None);
 
 struct Cache {
-    gen: u64,
+    generation: u64,
     wanted: HashSet<u32>,
     blocks: Vec<[i32; 3]>,
     when: Instant,
@@ -369,7 +369,7 @@ fn too_far(p: [f64; 3], cam: [f64; 3], maxd2: f64) -> bool {
 fn draw_blocks(game: &Game<'_>, batch: &mut HudBatch, cam: &NativeCamera, dist: i32) {
     let (w, h) = (batch.width, batch.height);
     let now = Instant::now();
-    let gen = GEN.load(Ordering::Relaxed);
+    let generation = GEN.load(Ordering::Relaxed);
     let px = (cam.position[0] / 16.0).floor() as i32;
     let pz = (cam.position[2] / 16.0).floor() as i32;
     let stale = {
@@ -377,7 +377,7 @@ fn draw_blocks(game: &Game<'_>, batch: &mut HudBatch, cam: &NativeCamera, dist: 
         match cache.as_ref() {
             None => true,
             Some(c) => {
-                c.gen != gen
+                c.generation != generation
                     || c.dist != dist
                     || c.dimension != cam.dimension
                     || c.cx != px
@@ -388,17 +388,17 @@ fn draw_blocks(game: &Game<'_>, batch: &mut HudBatch, cam: &NativeCamera, dist: 
     };
     if stale {
         let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
-        let need_wanted = cache.as_ref().is_none_or(|c| c.gen != gen);
+        let need_wanted = cache.as_ref().is_none_or(|c| c.generation != generation);
         if need_wanted {
             let wanted = build_wanted(game);
             match cache.as_mut() {
                 Some(c) => {
-                    c.gen = gen;
+                    c.generation = generation;
                     c.wanted = wanted;
                 }
                 None => {
                     *cache = Some(Cache {
-                        gen,
+                        generation,
                         wanted,
                         blocks: Vec::new(),
                         when: now,
