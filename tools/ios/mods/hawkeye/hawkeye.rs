@@ -25,7 +25,7 @@ pub const DESCRIPTION: &str = "实体透视与方块透视：屏幕空间 2D 描
 
 const PAGE_SIZE: usize = 8;
 const MAX_BLOCKS: usize = 40000;
-const MAX_DRAWN: usize = 2500;
+const MAX_DRAWN: usize = 800;
 
 /// (setting key, label, default on)
 const LIVING_CATS: [(&str, &str, bool); 4] = [
@@ -516,6 +516,48 @@ fn screen_rect(
     Some([x0, y0, x1 - x0, y1 - y0])
 }
 
+fn project(cam: &NativeCamera, p: [f64; 3], w: f32, h: f32) -> Option<[f32; 2]> {
+    let rel = glam::Vec3::new(
+        (p[0] - cam.position[0]) as f32,
+        (p[1] - cam.position[1]) as f32,
+        (p[2] - cam.position[2]) as f32,
+    );
+    let view = glam::Mat4::from_cols_array(&cam.view);
+    let projection = glam::Mat4::from_cols_array(&cam.projection);
+    let clip = (projection * view) * rel.extend(1.0);
+    if clip.w <= cam.near {
+        return None;
+    }
+    let ndc = clip.truncate() / clip.w;
+    Some([(ndc.x * 0.5 + 0.5) * w, (0.5 - ndc.y * 0.5) * h])
+}
+
+fn line_quad(a: [f32; 2], b: [f32; 2], t: f32) -> [[f32; 2]; 4] {
+    let dx = b[0] - a[0];
+    let dy = b[1] - a[1];
+    let half = t * 0.5;
+    let (nx, ny) = match dx * dx + dy * dy {
+        d if d > 1e-8 => {
+            let len = d.sqrt();
+            (-dy / len * half, dx / len * half)
+        }
+        _ => (half, half),
+    };
+    [
+        [a[0] + nx, a[1] + ny],
+        [b[0] + nx, b[1] + ny],
+        [b[0] - nx, b[1] - ny],
+        [a[0] - nx, a[1] - ny],
+    ]
+}
+
+/// The twelve edges of a unit cube, by corner: bit 0 x, bit 1 y, bit 2 z.
+const CUBE_EDGES: [(u8, u8); 12] = [
+    (0, 1), (2, 3), (4, 5), (6, 7),
+    (0, 2), (1, 3), (4, 6), (5, 7),
+    (0, 4), (1, 5), (2, 6), (3, 7),
+];
+
 fn outline(game: &Game<'_>, batch: &mut HudBatch, rect: [f32; 4], color: u32, t: f32) {
     let [x, y, w, h] = rect;
     game.native_fill(batch, [x, y, w.max(t), t], color);
@@ -596,22 +638,46 @@ fn draw_blocks(game: &Game<'_>, batch: &mut HudBatch, cam: &NativeCamera, cfg: &
     let Some(c) = cache.as_ref() else {
         return;
     };
+    let atlas = &game.gui.atlas;
     let mut drawn = 0usize;
     for &(pos, class) in &c.blocks {
-        let min = [pos[0] as f64, pos[1] as f64, pos[2] as f64];
-        let max = [
-            pos[0] as f64 + 1.0,
-            pos[1] as f64 + 1.0,
-            pos[2] as f64 + 1.0,
-        ];
-        let Some(rect) = screen_rect(cam, min, max, w, h) else {
-            continue;
-        };
-        // Skip boxes too small to read on screen: far blocks would flood the view.
-        if rect[2] < 4.0 && rect[3] < 4.0 {
+        let colour = cfg.block_colors[usize::from(class).min(4)];
+        let [a, r, g, b] = colour.to_be_bytes();
+        let color = horizon_client::hud::rgba(r, g, b, a);
+        let mut pts = [[0.0f32; 2]; 8];
+        let mut ok = true;
+        for (i, slot) in pts.iter_mut().enumerate() {
+            let p = [
+                f64::from(pos[0]) + (i & 1) as f64,
+                f64::from(pos[1]) + ((i >> 1) & 1) as f64,
+                f64::from(pos[2]) + ((i >> 2) & 1) as f64,
+            ];
+            match project(cam, p, w, h) {
+                Some(q) => *slot = q,
+                None => {
+                    ok = false;
+                    break;
+                }
+            }
+        }
+        if !ok {
             continue;
         }
-        outline(game, batch, rect, cfg.block_colors[usize::from(class).min(4)], cfg.width);
+        // Skip cubes too small to read on screen: far blocks would flood the view.
+        let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+        for q in &pts {
+            x0 = x0.min(q[0]);
+            y0 = y0.min(q[1]);
+            x1 = x1.max(q[0]);
+            y1 = y1.max(q[1]);
+        }
+        if x1 - x0 < 4.0 && y1 - y0 < 4.0 {
+            continue;
+        }
+        for &(i, j) in &CUBE_EDGES {
+            let quad = line_quad(pts[usize::from(i)], pts[usize::from(j)], cfg.width.max(1.0));
+            batch.fill_quad(atlas, quad, color);
+        }
         drawn += 1;
         if drawn >= MAX_DRAWN {
             break;
