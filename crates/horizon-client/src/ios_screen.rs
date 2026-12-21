@@ -6,9 +6,7 @@ use crate::ui_theme::{Face, Ui, color};
 /// What a tap on the screen does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
-    /// Open Microsoft's page with the code filled in.
-    OpenLink,
-    /// Ask Microsoft for a new code.
+    /// Start the Microsoft sign-in again.
     Retry,
     /// Start without an account.
     Offline,

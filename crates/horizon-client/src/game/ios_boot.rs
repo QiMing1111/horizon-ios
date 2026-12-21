@@ -5,7 +5,7 @@
 //! beside it, and the game starts inside the running loop when both are done: `run_loading`
 //! hands its app over instead of opening a loop.
 
-use super::ios_account::{self, Poll};
+use super::ios_account;
 use super::*;
 use horizon_client::ios_screen::{Action, Screen};
 use std::cell::RefCell;
@@ -47,10 +47,8 @@ enum Account {
     Choose { removing: bool },
     /// Signing a saved account in again.
     Resuming(String),
-    /// Asking Microsoft for a code.
+    /// The sign-in sheet is open (or the account's tokens are being checked).
     Asking,
-    /// Waiting for the player at Microsoft's page.
-    Code { code: String, uri: String, link: String },
     /// Signed in: the session.
     Signed { name: String, session: String },
     /// It failed; the player retries, goes back or plays offline.
@@ -161,46 +159,33 @@ fn resume(state: State, attempt: u64, saved: ios_account::Saved) {
     }
 }
 
-/// Signs a new account in with a device code, on a thread of its own.
+/// Starts a new sign-in: the system sign-in sheet opens (this runs on the main thread), and
+/// a thread of its own waits for the code it hands back and finishes the sign-in.
+fn start_sign_in(state: State) {
+    let attempt = begin_attempt(&state, Account::Asking);
+    if let Err(e) = horizon_threads::ios_webauth::start(
+        ios_account::authorize_url(),
+        ios_account::CALLBACK_SCHEME,
+    ) {
+        log::warn!("Horizon iOS: the sign-in sheet did not open: {e}");
+        return settle(&state, attempt, Account::Failed(e));
+    }
+    let signing = state.clone();
+    spawn("Sign-in", move || sign_in_new(signing, attempt));
+}
+
+/// Waits for the sign-in sheet's answer and finishes the sign-in, on a thread of its own.
 fn sign_in_new(state: State, attempt: u64) {
-    let code = match ios_account::begin() {
-        Ok(code) => code,
-        Err(e) => {
-            log::warn!("Horizon iOS: {e}");
-            return settle(&state, attempt, Account::Failed(e));
-        }
-    };
-    settle(
-        &state,
-        attempt,
-        Account::Code {
-            code: code.user_code.clone(),
-            uri: code.verification_uri.clone(),
-            link: code.link(),
-        },
-    );
-    let deadline = Instant::now() + code.expires_in;
-    let mut interval = code.interval;
-    let outcome = loop {
-        std::thread::sleep(interval);
-        if !current(&state, attempt) {
-            return;
-        }
-        if Instant::now() > deadline {
-            break Err("The code expired.".to_owned());
-        }
-        match ios_account::poll(&code) {
-            Ok(Poll::Pending) => {}
-            Ok(Poll::SlowDown) => interval += Duration::from_secs(5),
-            Ok(Poll::Done(access, refresh)) => break ios_account::minecraft(&access, refresh),
-            // The app was in the background (Safari): the connection can drop. Look again.
-            Err(e) if e.starts_with("no connection") => {}
-            Err(e) => break Err(e),
-        }
+    let outcome = match horizon_threads::ios_webauth::wait(Duration::from_secs(900)) {
+        Ok(callback) => ios_account::finish_web(&callback),
+        Err(e) => Err(e),
     };
     match outcome {
         Ok(signed) => signed_in(&state, attempt, signed),
         Err(e) => {
+            if !current(&state, attempt) {
+                return;
+            }
             log::warn!("Horizon iOS: sign-in failed: {e}");
             settle(&state, attempt, Account::Failed(e));
         }
@@ -229,6 +214,8 @@ struct Boot {
     progress: Arc<super::ios_setup::Progress>,
     /// The screen is kept on (while the setup downloads).
     awake: bool,
+    /// No saved account: the sign-in sheet opens once the start screen's window is up.
+    sign_in_pending: bool,
 }
 
 /// Opens the event loop, unpacks (`job`) or sets the game files up (`setup`) and signs in beside
@@ -261,12 +248,6 @@ pub fn run_after(job: Option<Box<dyn FnOnce() + Send>>, setup: bool) -> super::R
                 update(&unpacked, |s| s.unpacking = false);
             })?;
     }
-    // No saved account: straight to the sign-in.
-    if first {
-        let attempt = begin_attempt(&state, Account::Asking);
-        let signing = state.clone();
-        spawn("Sign-in", move || sign_in_new(signing, attempt));
-    }
     let mut boot = Boot {
         state,
         drawn: 0,
@@ -279,6 +260,7 @@ pub fn run_after(job: Option<Box<dyn FnOnce() + Send>>, setup: bool) -> super::R
         failed: false,
         progress: Arc::default(),
         awake: false,
+        sign_in_pending: first,
     };
     EventLoop::new()?.run_app(&mut boot)?;
     Ok(())
@@ -368,24 +350,12 @@ impl Boot {
                 screen.buttons.push(button("Back", Action::Back, Look::Plain));
             }
             Account::Asking => {
-                screen.lines = vec!["Connecting to Microsoft...".into()];
-                if back {
-                    screen.buttons.push(button("Back", Action::Back, Look::Plain));
-                }
-                screen.buttons.push(button("Play offline", Action::Offline, Look::Plain));
-            }
-            Account::Code { code, uri, .. } => {
                 screen.title = "Sign in with Microsoft".into();
                 screen.lines = vec![
-                    "Tap Open sign-in page and sign in with the Microsoft account that owns \
-                     Minecraft: Java Edition, then come back here."
+                    "Sign in with the Microsoft account that owns Minecraft: Java Edition in the \
+                     sign-in sheet, then come back here."
                         .into(),
-                    format!("Or open {uri} on any device and enter this code:"),
                 ];
-                screen.code = Some(code.clone());
-                screen
-                    .buttons
-                    .push(button("Open sign-in page", Action::OpenLink, Look::Primary));
                 if back {
                     screen.buttons.push(button("Back", Action::Back, Look::Plain));
                 }
@@ -608,21 +578,7 @@ impl Boot {
                 .cloned()
         };
         match action {
-            Action::OpenLink => {
-                let link = match &state.lock().unwrap_or_else(|e| e.into_inner()).account {
-                    Account::Code { link, .. } => Some(link.clone()),
-                    _ => None,
-                };
-                if let Some(link) = link
-                    && !horizon_threads::ios_url::open_url(&link)
-                {
-                    log::warn!("Horizon iOS: could not open the sign-in page");
-                }
-            }
-            Action::Retry | Action::AddAccount => {
-                let attempt = begin_attempt(&state, Account::Asking);
-                spawn("Sign-in", move || sign_in_new(state, attempt));
-            }
+            Action::Retry | Action::AddAccount => start_sign_in(state),
             Action::Play(i) => {
                 if let Some(saved) = account(i) {
                     let attempt = begin_attempt(&state, Account::Resuming(saved.name.clone()));
@@ -641,8 +597,7 @@ impl Boot {
                     let none_left = accounts.is_empty();
                     update(&state, |s| s.accounts = accounts);
                     if none_left {
-                        let attempt = begin_attempt(&state, Account::Asking);
-                        spawn("Sign-in", move || sign_in_new(state, attempt));
+                        start_sign_in(state);
                     }
                 }
             }
@@ -650,8 +605,7 @@ impl Boot {
                 let accounts = ios_account::saved();
                 if accounts.is_empty() {
                     // Nothing to go back to: a new sign-in.
-                    let attempt = begin_attempt(&state, Account::Asking);
-                    spawn("Sign-in", move || sign_in_new(state, attempt));
+                    start_sign_in(state);
                 } else {
                     begin_attempt(&state, Account::Choose { removing: false });
                     update(&state, |s| s.accounts = accounts);
@@ -808,6 +762,11 @@ impl ApplicationHandler for Boot {
             }
             // The unpacking and the sign-in go on without a screen.
             Err(e) => log::warn!("Horizon iOS: no start screen: {e}"),
+        }
+        // No saved account: the sign-in sheet opens over the window just made (the sheet
+        // needs a window to present over, so it waits for this one).
+        if std::mem::take(&mut self.sign_in_pending) {
+            start_sign_in(self.state.clone());
         }
     }
     fn suspended(&mut self, event_loop: &ActiveEventLoop) {

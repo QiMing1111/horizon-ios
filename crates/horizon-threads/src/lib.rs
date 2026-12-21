@@ -18,6 +18,8 @@ pub mod ios_pasteboard;
 pub mod ios_picker;
 #[cfg(target_os = "ios")]
 pub mod ios_url;
+#[cfg(target_os = "ios")]
+pub mod ios_webauth;
 pub mod capped;
 pub mod heap_census;
 pub mod jobs;

@@ -1,6 +1,8 @@
 //! iOS: the Microsoft account, signed in by the game itself. There is no launcher on iOS to hand
-//! the game a session (docs/microsoft-account.md), so the app runs the launcher's flow: a device
-//! code for the Microsoft account, then Xbox Live, XSTS and the Minecraft services login.
+//! the game a session (docs/microsoft-account.md), so the app shows the system's sign-in sheet
+//! (`ASWebAuthenticationSession`, horizon_threads::ios_webauth) over Microsoft's page, as the
+//! Amethyst launcher does: the sheet hands back a `code`, which is exchanged for Microsoft
+//! tokens, then Xbox Live, XSTS and the Minecraft services login.
 //!
 //! Only the Microsoft refresh token, the player's name and uuid are kept, in the app's own
 //! `Library/Application Support/horizon/account.json` (not in Documents, which the Files app
@@ -10,43 +12,23 @@ use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::time::Duration;
 
-/// Cazza Launcher's Azure application: personal Microsoft accounts, public client flow, no
-/// secret, approved for the Minecraft services.
-const CLIENT_ID: &str = "967c7b5b-8b53-4975-b4e3-7c9a394ed3af";
-const SCOPE: &str = "XboxLive.signin offline_access";
-const DEVICE_CODE_URL: &str = "https://login.microsoftonline.com/consumers/oauth2/v2.0/devicecode";
-const TOKEN_URL: &str = "https://login.microsoftonline.com/consumers/oauth2/v2.0/token";
+/// The Xbox Live Azure application of the old live.com sign-in flow (the one the Amethyst
+/// launcher signs in with): personal Microsoft accounts, public client, approved for the
+/// Minecraft services.
+const CLIENT_ID: &str = "00000000402b5328";
+const SCOPE: &str = "service::user.auth.xboxlive.com::MBI_SSL";
+/// Microsoft's sign-in page: the code comes back to the system sheet's callback scheme.
+const AUTHORIZE_URL: &str = "https://login.live.com/oauth20_authorize.srf?client_id=00000000402b5328&response_type=code&scope=service%3A%3Auser.auth.xboxlive.com%3A%3AMBI_SSL&redirect_url=https%3A%2F%2Flogin.live.com%2Foauth20_desktop.srf";
+const TOKEN_URL: &str = "https://login.live.com/oauth20_token.srf";
+const REDIRECT_URL: &str = "https://login.live.com/oauth20_desktop.srf";
+/// The callback scheme the system sign-in sheet (`ASWebAuthenticationSession`) hands the code
+/// back with (the scheme matches the client id).
+pub const CALLBACK_SCHEME: &str = "ms-xal-00000000402b5328";
 const XBL_URL: &str = "https://user.auth.xboxlive.com/user/authenticate";
 const XSTS_URL: &str = "https://xsts.auth.xboxlive.com/xsts/authorize";
 const MC_LOGIN_URL: &str = "https://api.minecraftservices.com/authentication/login_with_xbox";
 const MC_PROFILE_URL: &str = "https://api.minecraftservices.com/minecraft/profile";
 const MC_ENTITLEMENTS_URL: &str = "https://api.minecraftservices.com/entitlements/mcstore";
-
-/// A code to enter at Microsoft's page.
-#[derive(Clone, Debug)]
-pub struct DeviceCode {
-    device_code: String,
-    pub user_code: String,
-    pub verification_uri: String,
-    pub expires_in: Duration,
-    pub interval: Duration,
-}
-
-impl DeviceCode {
-    /// Microsoft's page with the code already filled in.
-    pub fn link(&self) -> String {
-        format!("https://www.microsoft.com/link?otc={}", self.user_code)
-    }
-}
-
-/// One look at whether the player finished at Microsoft's page.
-pub enum Poll {
-    Pending,
-    /// Asked to wait longer between looks.
-    SlowDown,
-    /// The Microsoft access and refresh tokens.
-    Done(String, String),
-}
 
 /// A signed-in player.
 pub struct Signed {
@@ -133,44 +115,77 @@ fn text(body: &Value, key: &str) -> Option<String> {
     body.get(key).and_then(Value::as_str).map(str::to_owned)
 }
 
-/// Asks Microsoft for a code.
-pub fn begin() -> Result<DeviceCode, String> {
-    let (status, body) = post_form(DEVICE_CODE_URL, &[("client_id", CLIENT_ID), ("scope", SCOPE)])?;
-    if status != 200 {
-        return Err(format!("Microsoft refused the sign-in: {}", oauth_error(&body)));
+/// The address the system sign-in sheet opens.
+pub fn authorize_url() -> &'static str {
+    AUTHORIZE_URL
+}
+
+/// Percent-decodes `text` (`+` as a space).
+fn percent_decode(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'%' if i + 2 < bytes.len() => {
+                let hex = std::str::from_utf8(&bytes[i + 1..i + 3]).ok();
+                if let Some(value) = hex.and_then(|h| u8::from_str_radix(h, 16).ok()) {
+                    out.push(value);
+                    i += 3;
+                } else {
+                    out.push(b'%');
+                    i += 1;
+                }
+            }
+            b'+' => {
+                out.push(b' ');
+                i += 1;
+            }
+            other => {
+                out.push(other);
+                i += 1;
+            }
+        }
     }
-    let field = |k| text(&body, k).ok_or_else(|| format!("Microsoft's answer had no {k}"));
-    Ok(DeviceCode {
-        device_code: field("device_code")?,
-        user_code: field("user_code")?,
-        verification_uri: field("verification_uri")?,
-        expires_in: Duration::from_secs(body["expires_in"].as_u64().unwrap_or(900)),
-        interval: Duration::from_secs(body["interval"].as_u64().unwrap_or(5).max(1)),
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// `name`'s value in the query of `url`.
+fn query_param(url: &str, name: &str) -> Option<String> {
+    let query = url.split_once('?')?.1;
+    let query = query.split('#').next().unwrap_or(query);
+    query.split('&').find_map(|part| {
+        let (key, value) = part.split_once('=')?;
+        (key == name).then(|| percent_decode(value))
     })
 }
 
-/// Whether the player finished at Microsoft's page.
-pub fn poll(code: &DeviceCode) -> Result<Poll, String> {
+/// The account from the address the system sign-in sheet handed back: its `code` is exchanged
+/// for Microsoft tokens, then the Xbox Live, XSTS and Minecraft services sign-ins.
+pub fn finish_web(callback_url: &str) -> Result<Signed, String> {
+    let Some(code) = query_param(callback_url, "code") else {
+        let why = query_param(callback_url, "error_description")
+            .or_else(|| query_param(callback_url, "error"))
+            .unwrap_or_else(|| "the sign-in was cancelled".into());
+        let why = why.lines().next().unwrap_or(&why).to_owned();
+        return Err(format!("Microsoft sign-in failed: {why}"));
+    };
     let (status, body) = post_form(
         TOKEN_URL,
         &[
-            ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
             ("client_id", CLIENT_ID),
-            ("device_code", &code.device_code),
+            ("code", &code),
+            ("grant_type", "authorization_code"),
+            ("redirect_url", REDIRECT_URL),
+            ("scope", SCOPE),
         ],
     )?;
-    if status == 200 {
-        let access = text(&body, "access_token").ok_or("Microsoft sent no access token")?;
-        let refresh = text(&body, "refresh_token").ok_or("Microsoft sent no refresh token")?;
-        return Ok(Poll::Done(access, refresh));
+    if status != 200 {
+        return Err(format!("Microsoft sign-in failed: {}", oauth_error(&body)));
     }
-    match body.get("error").and_then(Value::as_str).unwrap_or("") {
-        "authorization_pending" => Ok(Poll::Pending),
-        "slow_down" => Ok(Poll::SlowDown),
-        "authorization_declined" => Err("The sign-in was declined.".into()),
-        "expired_token" => Err("The code expired.".into()),
-        _ => Err(format!("Microsoft sign-in failed: {}", oauth_error(&body))),
-    }
+    let access = text(&body, "access_token").ok_or("Microsoft sent no access token")?;
+    let refresh = text(&body, "refresh_token").ok_or("Microsoft sent no refresh token")?;
+    minecraft(&access, refresh)
 }
 
 /// New Microsoft tokens for a kept refresh token.
@@ -178,9 +193,10 @@ fn refresh(refresh_token: &str) -> Result<(String, String), String> {
     let (status, body) = post_form(
         TOKEN_URL,
         &[
-            ("grant_type", "refresh_token"),
             ("client_id", CLIENT_ID),
+            ("grant_type", "refresh_token"),
             ("refresh_token", refresh_token),
+            ("redirect_url", REDIRECT_URL),
             ("scope", SCOPE),
         ],
     )?;
@@ -200,7 +216,7 @@ pub fn minecraft(msa_access: &str, refresh_token: String) -> Result<Signed, Stri
             "Properties": {
                 "AuthMethod": "RPS",
                 "SiteName": "user.auth.xboxlive.com",
-                "RpsTicket": format!("d={msa_access}"),
+                "RpsTicket": msa_access,
             },
             "RelyingParty": "http://auth.xboxlive.com",
             "TokenType": "JWT",
