@@ -502,6 +502,43 @@ fn draw_entities(game: &Game<'_>, batch: &mut HudBatch, cam: &NativeCamera, dist
             }
         }
     }
+    // Projectiles: arrows, snowballs, ender pearls, potions, fireballs...
+    if flag(game, "cat.projectile", false) && flag(game, "kind.projectile", true) {
+        for projectile in game.creatures.projectiles.iter() {
+            let from = [
+                projectile.previous.x,
+                projectile.previous.y,
+                projectile.previous.z,
+            ];
+            let to = [projectile.position.x, projectile.position.y, projectile.position.z];
+            let p = lerp3(from, to, t);
+            if too_far(p, cams, maxd2) {
+                continue;
+            }
+            let min = [p[0] - 0.2, p[1] - 0.05, p[2] - 0.2];
+            let max = [p[0] + 0.2, p[1] + 0.35, p[2] + 0.2];
+            if let Some(rect) = screen_rect(cam, min, max, w, h) {
+                outline(game, batch, rect, 0xFFFF_FFFF);
+            }
+        }
+    }
+    // Explosives: primed TNT.
+    if flag(game, "cat.explosive", false) && flag(game, "kind.tnt", true) {
+        for tnt in game.tnts.iter() {
+            let from = [tnt.previous.x, tnt.previous.y, tnt.previous.z];
+            let to = [tnt.position.x, tnt.position.y, tnt.position.z];
+            let p = lerp3(from, to, t);
+            if too_far(p, cams, maxd2) {
+                continue;
+            }
+            let half = 0.49;
+            let min = [p[0] - half, p[1], p[2] - half];
+            let max = [p[0] + half, p[1] + 0.98, p[2] + half];
+            if let Some(rect) = screen_rect(cam, min, max, w, h) {
+                outline(game, batch, rect, 0xFFFF_4040);
+            }
+        }
+    }
     // Vehicles: boats and minecarts.
     if flag(game, "cat.vehicle", true) {
         if flag(game, "kind.boat", true) {
@@ -532,6 +569,36 @@ fn draw_entities(game: &Game<'_>, batch: &mut HudBatch, cam: &NativeCamera, dist
                 if let Some(rect) = screen_rect(cam, min, max, w, h) {
                     outline(game, batch, rect, 0xFF55_A0FF);
                 }
+            }
+        }
+    }
+    // Other entities: item frames, paintings and falling blocks.
+    if flag(game, "cat.other", false) && flag(game, "kind.other", true) {
+        for frame in &game.item_frames {
+            let p = frame.pos;
+            let min = [p[0] as f64, p[1] as f64, p[2] as f64];
+            let max = [min[0] + 1.0, min[1] + 1.0, min[2] + 1.0];
+            if let Some(rect) = screen_rect(cam, min, max, w, h) {
+                outline(game, batch, rect, 0xFFDD_DDFF);
+            }
+        }
+        for painting in &game.paintings {
+            let (min, max) = painting.bounds();
+            if let Some(rect) = screen_rect(cam, min, max, w, h) {
+                outline(game, batch, rect, 0xFFDD_DDFF);
+            }
+        }
+        for falling in game.falling.iter() {
+            let from = [falling.previous.x, falling.previous.y, falling.previous.z];
+            let to = [falling.position.x, falling.position.y, falling.position.z];
+            let p = lerp3(from, to, t);
+            if too_far(p, cams, maxd2) {
+                continue;
+            }
+            let min = [p[0] - 0.49, p[1], p[2] - 0.49];
+            let max = [p[0] + 0.49, p[1] + 0.98, p[2] + 0.49];
+            if let Some(rect) = screen_rect(cam, min, max, w, h) {
+                outline(game, batch, rect, 0xFFDD_DDFF);
             }
         }
     }
