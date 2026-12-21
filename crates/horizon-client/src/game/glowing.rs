@@ -28,6 +28,10 @@ impl Game<'_> {
         if !m.is_currently_glowing() {
             return None;
         }
+        // hawkeye's entity ESP colours the silhouettes of the mobs it covers.
+        if let Some(colour) = super::hawkeye::glow_colour(self, m) {
+            return Some(colour);
+        }
         let team = if &*m.kind.id == "minecraft:player" {
             let names = self.remote_player_names();
             let name = names.into_iter().find(|(id, _)| *id == m.id);

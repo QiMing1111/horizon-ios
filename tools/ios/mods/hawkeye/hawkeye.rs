@@ -9,6 +9,7 @@
 // mobs, other entities and blocks.
 
 use crate::game::Game;
+use horizon_client::mobs::Mob;
 use horizon_client::hud::HudBatch;
 use horizon_client::mod_api::NativeCamera;
 use horizon_world::registry::BlockStateId;
@@ -33,7 +34,6 @@ const LIVING_CATS: [(&str, &str, bool); 4] = [
     ("neutral", "中立生物", true),
     ("hostile", "敌对生物", true),
 ];
-const LIVING_COLORS: [u32; 4] = [0xFFFF_FFFF, 0xFF55_FF55, 0xFFFF_FF55, 0xFFFF_5555];
 
 /// (setting key, label, default on)
 const NONLIVING_CATS: [(&str, &str, bool); 6] = [
@@ -53,6 +53,77 @@ const BLOCK_CATS: [(&str, &str, bool, u32); 5] = [
     ("rock", "岩石", false, 0xFFC0_C0C0),
     ("other", "其他", false, 0xFFFF_D080),
 ];
+
+/// The colours a category's outline may be set to (name, RGB).
+const PALETTE: [(&str, u32); 15] = [
+    ("白", 0xFF_FFFF),
+    ("红", 0xFF_5555),
+    ("橙", 0xFF_AA00),
+    ("黄", 0xFF_FF55),
+    ("绿", 0x55_FF55),
+    ("青", 0x00_FFFF),
+    ("天蓝", 0x55_CCFF),
+    ("蓝", 0x55_A0FF),
+    ("紫", 0xC0_60FF),
+    ("粉", 0xFF_88CC),
+    ("灰", 0xC8_C8C8),
+    ("亮绿", 0x80_FF20),
+    ("金", 0xFF_C040),
+    ("淡紫", 0xC0_C0FF),
+    ("淡橙", 0xFF_D080),
+];
+/// Palette indexes a category starts with.
+const LIVING_DEFAULT_COLOR: [usize; 4] = [0, 4, 3, 1];
+const NONLIVING_DEFAULT_COLOR: [usize; 6] = [12, 0, 7, 1, 11, 13];
+const BLOCK_DEFAULT_COLOR: [usize; 5] = [13, 5, 4, 10, 14];
+
+/// (setting key, row label, default palette index)
+const COLOUR_ROWS: [(&str, &str, usize); 15] = [
+    ("color.living.player", "玩家", 0),
+    ("color.living.friendly", "友好生物", 4),
+    ("color.living.neutral", "中立生物", 3),
+    ("color.living.hostile", "敌对生物", 1),
+    ("color.nonliving.item", "掉落物", 12),
+    ("color.nonliving.projectile", "弹射物", 0),
+    ("color.nonliving.vehicle", "载具", 7),
+    ("color.nonliving.explosive", "爆炸物", 1),
+    ("color.nonliving.orb", "经验球", 11),
+    ("color.nonliving.other", "其他实体", 13),
+    ("color.block.building", "建筑方块", 13),
+    ("color.block.ore", "矿物", 5),
+    ("color.block.plant", "植物", 4),
+    ("color.block.rock", "岩石", 10),
+    ("color.block.other", "其他方块", 14),
+];
+
+fn palette_colour(index: usize) -> u32 {
+    let (_, rgb) = PALETTE[index % PALETTE.len()];
+    0xFF00_0000 | rgb
+}
+
+fn colour_index(game: &Game<'_>, key: &str, default: usize) -> usize {
+    game.native_setting(ID, key)
+        .and_then(|v| v.trim().parse::<usize>().ok())
+        .map(|v| v % PALETTE.len())
+        .unwrap_or(default)
+}
+
+fn line_width(game: &Game<'_>) -> f32 {
+    game.native_setting(ID, "width")
+        .and_then(|v| v.trim().parse::<f32>().ok())
+        .unwrap_or(1.0)
+        .clamp(1.0, 4.0)
+}
+
+fn next_width(w: f32) -> f32 {
+    let n = w.round() as i32;
+    match n {
+        1 => 2.0,
+        2 => 3.0,
+        3 => 4.0,
+        _ => 1.0,
+    }
+}
 
 /// Mob ids (without `minecraft:`) that are neutral, not hostile.
 const NEUTRAL: &[&str] = &[
@@ -84,6 +155,7 @@ enum Page {
     BlockCat,
     MobList,
     BlockList,
+    Colours,
 }
 
 struct Ui {
@@ -178,6 +250,10 @@ struct Config {
     living: [bool; 4],
     nonliving: [bool; 6],
     block_cat: [bool; 5],
+    width: f32,
+    living_colors: [u32; 4],
+    nonliving_colors: [u32; 6],
+    block_colors: [u32; 5],
     mob_off: std::collections::HashSet<String>,
     block_off: std::collections::HashSet<String>,
 }
@@ -204,8 +280,21 @@ fn load_config(game: &Game<'_>) -> Config {
         entity_on: flag(game, "esp.entity", true),
         block_on: flag(game, "esp.block", false),
         dist: distance(game),
+        width: line_width(game),
         ..Config::default()
     };
+    for i in 0..4 {
+        let (key, _, default) = COLOUR_ROWS[i];
+        cfg.living_colors[i] = palette_colour(colour_index(game, key, default));
+    }
+    for i in 0..6 {
+        let (key, _, default) = COLOUR_ROWS[4 + i];
+        cfg.nonliving_colors[i] = palette_colour(colour_index(game, key, default));
+    }
+    for i in 0..5 {
+        let (key, _, default) = COLOUR_ROWS[10 + i];
+        cfg.block_colors[i] = palette_colour(colour_index(game, key, default));
+    }
     for (i, (key, _, default)) in LIVING_CATS.iter().enumerate() {
         cfg.living[i] = flag(game, &format!("cat.{key}"), *default);
     }
@@ -427,9 +516,8 @@ fn screen_rect(
     Some([x0, y0, x1 - x0, y1 - y0])
 }
 
-fn outline(game: &Game<'_>, batch: &mut HudBatch, rect: [f32; 4], color: u32) {
+fn outline(game: &Game<'_>, batch: &mut HudBatch, rect: [f32; 4], color: u32, t: f32) {
     let [x, y, w, h] = rect;
-    let t = 1.5_f32;
     game.native_fill(batch, [x, y, w.max(t), t], color);
     game.native_fill(batch, [x, y + h - t, w.max(t), t], color);
     game.native_fill(batch, [x, y, t, h.max(t)], color);
@@ -523,7 +611,7 @@ fn draw_blocks(game: &Game<'_>, batch: &mut HudBatch, cam: &NativeCamera, cfg: &
         if rect[2] < 4.0 && rect[3] < 4.0 {
             continue;
         }
-        outline(game, batch, rect, BLOCK_CATS[usize::from(class).min(4)].3);
+        outline(game, batch, rect, cfg.block_colors[usize::from(class).min(4)], cfg.width);
         drawn += 1;
         if drawn >= MAX_DRAWN {
             break;
@@ -537,33 +625,6 @@ fn draw_entities(game: &Game<'_>, batch: &mut HudBatch, cam: &NativeCamera, cfg:
     let maxd2 = (f64::from(dist) * 16.0).powi(2);
     let t = f64::from(cam.partial_tick);
     let cams = cam.position;
-    // Living things: players, friendly, neutral, hostile.
-    for mob in game.mobs.iter() {
-        if mob.removed || mob.death_time > 0 {
-            continue;
-        }
-        let id = mob.kind.id.as_str();
-        let class = living_class(id, &mob.kind.category);
-        if !cfg.living[class] {
-            continue;
-        }
-        if cfg.mob_off.contains(id) {
-            continue;
-        }
-        let from = [mob.previous.x, mob.previous.y, mob.previous.z];
-        let to = [mob.position.x, mob.position.y, mob.position.z];
-        let p = lerp3(from, to, t);
-        if too_far(p, cams, maxd2) {
-            continue;
-        }
-        let hw = mob.kind.width * 0.5;
-        let hh = mob.kind.height;
-        let min = [p[0] - hw, p[1], p[2] - hw];
-        let max = [p[0] + hw, p[1] + hh, p[2] + hw];
-        if let Some(rect) = screen_rect(cam, min, max, w, h) {
-            outline(game, batch, rect, LIVING_COLORS[class]);
-        }
-    }
     // Dropped items.
     if cfg.nonliving[0] {
         for item in game.dropped.iter() {
@@ -576,7 +637,7 @@ fn draw_entities(game: &Game<'_>, batch: &mut HudBatch, cam: &NativeCamera, cfg:
             let min = [p[0] - 0.125, p[1], p[2] - 0.125];
             let max = [p[0] + 0.125, p[1] + 0.25, p[2] + 0.125];
             if let Some(rect) = screen_rect(cam, min, max, w, h) {
-                outline(game, batch, rect, 0xFFFF_C040);
+                outline(game, batch, rect, cfg.nonliving_colors[0], cfg.width);
             }
         }
     }
@@ -592,7 +653,7 @@ fn draw_entities(game: &Game<'_>, batch: &mut HudBatch, cam: &NativeCamera, cfg:
             let min = [p[0] - 0.15, p[1], p[2] - 0.15];
             let max = [p[0] + 0.15, p[1] + 0.3, p[2] + 0.15];
             if let Some(rect) = screen_rect(cam, min, max, w, h) {
-                outline(game, batch, rect, 0xFF80_FF20);
+                outline(game, batch, rect, cfg.nonliving_colors[4], cfg.width);
             }
         }
     }
@@ -612,7 +673,7 @@ fn draw_entities(game: &Game<'_>, batch: &mut HudBatch, cam: &NativeCamera, cfg:
             let min = [p[0] - 0.2, p[1] - 0.05, p[2] - 0.2];
             let max = [p[0] + 0.2, p[1] + 0.35, p[2] + 0.2];
             if let Some(rect) = screen_rect(cam, min, max, w, h) {
-                outline(game, batch, rect, 0xFFFF_FFFF);
+                outline(game, batch, rect, cfg.nonliving_colors[1], cfg.width);
             }
         }
     }
@@ -629,7 +690,7 @@ fn draw_entities(game: &Game<'_>, batch: &mut HudBatch, cam: &NativeCamera, cfg:
             let min = [p[0] - half, p[1], p[2] - half];
             let max = [p[0] + half, p[1] + 0.98, p[2] + half];
             if let Some(rect) = screen_rect(cam, min, max, w, h) {
-                outline(game, batch, rect, 0xFFFF_4040);
+                outline(game, batch, rect, cfg.nonliving_colors[3], cfg.width);
             }
         }
     }
@@ -646,7 +707,7 @@ fn draw_entities(game: &Game<'_>, batch: &mut HudBatch, cam: &NativeCamera, cfg:
                 let min = [p[0] - 0.7, p[1], p[2] - 0.7];
                 let max = [p[0] + 0.7, p[1] + 0.6, p[2] + 0.7];
                 if let Some(rect) = screen_rect(cam, min, max, w, h) {
-                    outline(game, batch, rect, 0xFF55_A0FF);
+                    outline(game, batch, rect, cfg.nonliving_colors[2], cfg.width);
                 }
             }
         }
@@ -661,7 +722,7 @@ fn draw_entities(game: &Game<'_>, batch: &mut HudBatch, cam: &NativeCamera, cfg:
                 let min = [p[0] - 0.49, p[1], p[2] - 0.49];
                 let max = [p[0] + 0.49, p[1] + 0.7, p[2] + 0.49];
                 if let Some(rect) = screen_rect(cam, min, max, w, h) {
-                    outline(game, batch, rect, 0xFF55_A0FF);
+                    outline(game, batch, rect, cfg.nonliving_colors[2], cfg.width);
                 }
             }
         }
@@ -673,13 +734,13 @@ fn draw_entities(game: &Game<'_>, batch: &mut HudBatch, cam: &NativeCamera, cfg:
             let min = [p[0] as f64, p[1] as f64, p[2] as f64];
             let max = [min[0] + 1.0, min[1] + 1.0, min[2] + 1.0];
             if let Some(rect) = screen_rect(cam, min, max, w, h) {
-                outline(game, batch, rect, 0xFFDD_DDFF);
+                outline(game, batch, rect, cfg.nonliving_colors[5], cfg.width);
             }
         }
         for painting in &game.paintings {
             let (min, max) = painting.bounds();
             if let Some(rect) = screen_rect(cam, min, max, w, h) {
-                outline(game, batch, rect, 0xFFDD_DDFF);
+                outline(game, batch, rect, cfg.nonliving_colors[5], cfg.width);
             }
         }
         for falling in game.falling.iter() {
@@ -692,10 +753,69 @@ fn draw_entities(game: &Game<'_>, batch: &mut HudBatch, cam: &NativeCamera, cfg:
             let min = [p[0] - 0.49, p[1], p[2] - 0.49];
             let max = [p[0] + 0.49, p[1] + 0.98, p[2] + 0.49];
             if let Some(rect) = screen_rect(cam, min, max, w, h) {
-                outline(game, batch, rect, 0xFFDD_DDFF);
+                outline(game, batch, rect, cfg.nonliving_colors[5], cfg.width);
             }
         }
     }
+}
+
+/// The silhouette colour the engine's glowing pass gives a mob hawkeye's entity ESP
+/// covers (`glowing.rs`'s `mob_outline` asks this before the team colour).
+pub fn glow_colour(game: &Game<'_>, mob: &Mob) -> Option<u32> {
+    if !game.native_on(ID) {
+        return None;
+    }
+    let cfg = config(game);
+    if !cfg.entity_on || mob.removed || mob.death_time > 0 {
+        return None;
+    }
+    let id = mob.kind.id.as_str();
+    let class = living_class(id, &mob.kind.category);
+    (cfg.living[class] && !cfg.mob_off.contains(id)).then(|| cfg.living_colors[class])
+}
+
+static MARKED: Mutex<Option<std::collections::HashSet<u32>>> = Mutex::new(None);
+
+/// Once a tick: turns the engine's glowing flag on for the living entities the entity
+/// ESP covers (so its outline pass draws their silhouettes) and off again for the ones
+/// it stops covering. Only ids we set are cleared, so a real glow effect stays.
+pub fn tick(game: &mut Game<'_>) {
+    let cfg = config(game);
+    let on = game.native_on(ID) && cfg.entity_on;
+    let mut slot = MARKED.lock().unwrap_or_else(|e| e.into_inner());
+    let marked = slot.get_or_insert_with(std::collections::HashSet::new);
+    if !on {
+        if !marked.is_empty() {
+            for mob in game.mobs.iter_mut() {
+                if marked.remove(&mob.id) {
+                    mob.glowing = false;
+                }
+            }
+            marked.clear();
+        }
+        return;
+    }
+    let mut wanted: std::collections::HashSet<u32> = std::collections::HashSet::new();
+    for mob in game.mobs.iter() {
+        if mob.removed || mob.death_time > 0 {
+            continue;
+        }
+        let id = mob.kind.id.as_str();
+        let class = living_class(id, &mob.kind.category);
+        if cfg.living[class] && !cfg.mob_off.contains(id) {
+            wanted.insert(mob.id);
+        }
+    }
+    for mob in game.mobs.iter_mut() {
+        if wanted.contains(&mob.id) {
+            if marked.insert(mob.id) {
+                mob.glowing = true;
+            }
+        } else if marked.remove(&mob.id) {
+            mob.glowing = false;
+        }
+    }
+    marked.retain(|id| wanted.contains(id));
 }
 
 /// Draws both ESPs for this frame's HUD layer.
@@ -754,12 +874,22 @@ pub fn settings(game: &Game<'_>) -> Vec<String> {
             format!("实体透视：{}", onoff(flag(game, "esp.entity", true))),
             format!("方块透视：{}", onoff(flag(game, "esp.block", false))),
             format!("渲染距离：{} 区块", distance(game)),
+            format!("线条粗细：{} px", line_width(game) as i32),
             "生物类别 ▸".into(),
             "其他实体类别 ▸".into(),
             "方块类别 ▸".into(),
             "生物类型 ▸".into(),
             "方块类型 ▸".into(),
+            "颜色 ▸".into(),
         ],
+        Page::Colours => {
+            let mut out = vec!["◂ 返回".to_owned()];
+            for (key, label, default) in COLOUR_ROWS {
+                let (name, _) = PALETTE[colour_index(game, key, default)];
+                out.push(format!("{label}：{name}"));
+            }
+            out
+        }
         Page::Living => {
             let mut out = vec!["◂ 返回".to_owned()];
             for (key, label, default) in LIVING_CATS {
@@ -840,13 +970,30 @@ pub fn click(game: &mut Game<'_>, button: usize) {
                 game.native_set_setting(ID, "distance", &next.to_string());
                 GEN.fetch_add(1, Ordering::Relaxed);
             }
-            3 => set_page(Page::Living),
-            4 => set_page(Page::NonLiving),
-            5 => set_page(Page::BlockCat),
-            6 => set_page(Page::MobList),
-            7 => set_page(Page::BlockList),
+            3 => {
+                let next = next_width(line_width(game));
+                game.native_set_setting(ID, "width", &format!("{next}"));
+                GEN.fetch_add(1, Ordering::Relaxed);
+            }
+            4 => set_page(Page::Living),
+            5 => set_page(Page::NonLiving),
+            6 => set_page(Page::BlockCat),
+            7 => set_page(Page::MobList),
+            8 => set_page(Page::BlockList),
+            9 => set_page(Page::Colours),
             _ => {}
         },
+        Page::Colours => {
+            if button == 0 {
+                set_page(Page::Main);
+                return;
+            }
+            if let Some((key, _, default)) = COLOUR_ROWS.get(button - 1) {
+                let next = (colour_index(game, key, *default) + 1) % PALETTE.len();
+                game.native_set_setting(ID, key, &next.to_string());
+                GEN.fetch_add(1, Ordering::Relaxed);
+            }
+        }
         Page::Living => {
             if button == 0 {
                 set_page(Page::Main);
