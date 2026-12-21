@@ -3,7 +3,8 @@ fn hawkeye_hud(
     layer: &str,
     batch: &mut horizon_client::hud::HudBatch,
 ) {
-    if layer == "minecraft:player_health" {
+    // The first HUD layer: draw under the crosshair, hotbar and health.
+    if layer == "minecraft:crosshair" {
         crate::game::hawkeye::draw(game, batch);
     }
 }

@@ -12,7 +12,7 @@ use crate::game::Game;
 use horizon_client::hud::HudBatch;
 use horizon_client::mod_api::NativeCamera;
 use horizon_world::registry::BlockStateId;
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
@@ -24,6 +24,7 @@ pub const DESCRIPTION: &str = "实体透视与方块透视：屏幕空间 2D 描
 
 const PAGE_SIZE: usize = 8;
 const MAX_BLOCKS: usize = 40000;
+const MAX_DRAWN: usize = 2500;
 
 /// (setting key, label, default on)
 const LIVING_CATS: [(&str, &str, bool); 4] = [
@@ -36,11 +37,11 @@ const LIVING_COLORS: [u32; 4] = [0xFFFF_FFFF, 0xFF55_FF55, 0xFFFF_FF55, 0xFFFF_5
 
 /// (setting key, label, default on)
 const NONLIVING_CATS: [(&str, &str, bool); 6] = [
-    ("item", "掉落物", true),
+    ("item", "掉落物", false),
     ("projectile", "弹射物", false),
-    ("vehicle", "载具", true),
+    ("vehicle", "载具", false),
     ("explosive", "爆炸物", false),
-    ("orb", "经验球", true),
+    ("orb", "经验球", false),
     ("other", "其他", false),
 ];
 
@@ -101,8 +102,8 @@ static BLOCK_NAMES: Mutex<Option<Vec<String>>> = Mutex::new(None);
 
 struct Cache {
     generation: u64,
-    wanted: HashSet<u32>,
-    blocks: Vec<[i32; 3]>,
+    wanted: HashMap<u32, u8>,
+    blocks: Vec<([i32; 3], u8)>,
     when: Instant,
     dist: i32,
     dimension: String,
@@ -166,6 +167,74 @@ fn living_class(id: &str, category: &str) -> usize {
     }
 }
 
+/// The settings the draw path reads, kept in memory: `native_setting` reads a
+/// file, and a file read per entity and per block per frame costs the frames.
+/// Reloaded whenever a setting changes (GEN).
+#[derive(Default)]
+struct Config {
+    entity_on: bool,
+    block_on: bool,
+    dist: i32,
+    living: [bool; 4],
+    nonliving: [bool; 6],
+    block_cat: [bool; 5],
+    mob_off: std::collections::HashSet<String>,
+    block_off: std::collections::HashSet<String>,
+}
+
+static CONFIG: Mutex<Option<(u64, std::sync::Arc<Config>)>> = Mutex::new(None);
+
+fn config(game: &Game<'_>) -> std::sync::Arc<Config> {
+    let generation = GEN.load(Ordering::Relaxed);
+    {
+        let cached = CONFIG.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((g, cfg)) = cached.as_ref() {
+            if *g == generation {
+                return cfg.clone();
+            }
+        }
+    }
+    let cfg = std::sync::Arc::new(load_config(game));
+    *CONFIG.lock().unwrap_or_else(|e| e.into_inner()) = Some((generation, cfg.clone()));
+    cfg
+}
+
+fn load_config(game: &Game<'_>) -> Config {
+    let mut cfg = Config {
+        entity_on: flag(game, "esp.entity", true),
+        block_on: flag(game, "esp.block", false),
+        dist: distance(game),
+        ..Config::default()
+    };
+    for (i, (key, _, default)) in LIVING_CATS.iter().enumerate() {
+        cfg.living[i] = flag(game, &format!("cat.{key}"), *default);
+    }
+    for (i, (key, _, default)) in NONLIVING_CATS.iter().enumerate() {
+        cfg.nonliving[i] = flag(game, &format!("cat.{key}"), *default);
+    }
+    for (i, (key, _, default, _)) in BLOCK_CATS.iter().enumerate() {
+        cfg.block_cat[i] = flag(game, &format!("bcat.{key}"), *default);
+    }
+    // The per-type switches are files in the mod's data folder: read them all at once.
+    if let Ok(entries) = std::fs::read_dir(game.native_data_dir(ID)) {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let on = std::fs::read_to_string(entry.path())
+                .is_ok_and(|v| v.trim() != "off");
+            if let Some(id) = name.strip_prefix("mob.") {
+                if !on {
+                    cfg.mob_off.insert(id.to_owned());
+                }
+            } else if let Some(block) = name.strip_prefix("blk.") {
+                if !on {
+                    cfg.block_off.insert(block.to_owned());
+                }
+            }
+        }
+    }
+    cfg
+}
+
 // ---------------------------------------------------------------------------
 // Block classification (by block id, without the `minecraft:` namespace)
 
@@ -215,9 +284,8 @@ fn block_class(name: &str) -> usize {
     4
 }
 
-fn block_enabled(game: &Game<'_>, name: &str, class: usize) -> bool {
-    let (key, _, default, _) = BLOCK_CATS[class];
-    flag(game, &format!("bcat.{key}"), default) && flag(game, &format!("blk.{name}"), true)
+fn block_enabled(cfg: &Config, name: &str, class: usize) -> bool {
+    cfg.block_cat[class] && !cfg.block_off.contains(name)
 }
 
 fn block_names(game: &Game<'_>) -> Vec<String> {
@@ -237,16 +305,16 @@ fn block_names(game: &Game<'_>) -> Vec<String> {
     names.clone().unwrap_or_default()
 }
 
-fn build_wanted(game: &Game<'_>) -> HashSet<u32> {
+fn build_wanted(game: &Game<'_>, cfg: &Config) -> HashMap<u32, u8> {
     let registry = game.pack.assets.registry;
-    let mut wanted = HashSet::new();
+    let mut wanted = HashMap::new();
     for i in 0..registry.len() {
         let Some(state) = registry.state(BlockStateId(i as u32)) else {
             continue;
         };
         let class = block_class(&state.name);
-        if block_enabled(game, &state.name, class) {
-            wanted.insert(i as u32);
+        if block_enabled(cfg, &state.name, class) {
+            wanted.insert(i as u32, class as u8);
         }
     }
     wanted
@@ -255,12 +323,17 @@ fn build_wanted(game: &Game<'_>) -> HashSet<u32> {
 fn scan(
     game: &Game<'_>,
     dist: i32,
-    wanted: &HashSet<u32>,
+    wanted: &HashMap<u32, u8>,
     cx0: i32,
     cz0: i32,
-) -> Vec<[i32; 3]> {
-    let mut out: Vec<[i32; 3]> = Vec::new();
+    at: [f64; 3],
+) -> Vec<([i32; 3], u8)> {
+    let mut out: Vec<([i32; 3], u8)> = Vec::new();
+    let mut full = false;
     for (&(cx, cz), chunk) in &game.world.chunks {
+        if full {
+            break;
+        }
         if (cx - cx0).abs() > dist || (cz - cz0).abs() > dist {
             continue;
         }
@@ -268,25 +341,36 @@ fn scan(
         let top = chunk.max_y();
         while y < top {
             if let Ok(section) = chunk.section_at(y) {
-                if section.blocks.maybe_has(|id| wanted.contains(&id)) {
+                if section.blocks.maybe_has(|id| wanted.contains_key(&id)) {
                     let mut buf = [0u32; 4096];
                     section.unpack(&mut buf);
                     for (i, &id) in buf.iter().enumerate() {
-                        if wanted.contains(&id) {
+                        if let Some(&class) = wanted.get(&id) {
                             let lx = (i & 15) as i32;
                             let lz = ((i >> 4) & 15) as i32;
                             let ly = ((i >> 8) & 15) as i32;
-                            out.push([cx * 16 + lx, y + ly, cz * 16 + lz]);
+                            out.push(([cx * 16 + lx, y + ly, cz * 16 + lz], class));
                             if out.len() >= MAX_BLOCKS {
-                                return out;
+                                full = true;
+                                break;
                             }
                         }
                     }
                 }
             }
+            if full {
+                break;
+            }
             y += 16;
         }
     }
+    // Nearest first, so the draw limit keeps what is close when there are too many.
+    out.sort_by_key(|([x, y, z], _)| {
+        let dx = f64::from(*x) + 0.5 - at[0];
+        let dy = f64::from(*y) + 0.5 - at[1];
+        let dz = f64::from(*z) + 0.5 - at[2];
+        (dx * dx + dy * dy + dz * dz) as u64
+    });
     out
 }
 
@@ -366,7 +450,8 @@ fn too_far(p: [f64; 3], cam: [f64; 3], maxd2: f64) -> bool {
     dx * dx + dz * dz > maxd2
 }
 
-fn draw_blocks(game: &Game<'_>, batch: &mut HudBatch, cam: &NativeCamera, dist: i32) {
+fn draw_blocks(game: &Game<'_>, batch: &mut HudBatch, cam: &NativeCamera, cfg: &Config) {
+    let dist = cfg.dist;
     let (w, h) = (batch.width, batch.height);
     let now = Instant::now();
     let generation = GEN.load(Ordering::Relaxed);
@@ -390,7 +475,7 @@ fn draw_blocks(game: &Game<'_>, batch: &mut HudBatch, cam: &NativeCamera, dist: 
         let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
         let need_wanted = cache.as_ref().is_none_or(|c| c.generation != generation);
         if need_wanted {
-            let wanted = build_wanted(game);
+            let wanted = build_wanted(game, cfg);
             match cache.as_mut() {
                 Some(c) => {
                     c.generation = generation;
@@ -411,7 +496,7 @@ fn draw_blocks(game: &Game<'_>, batch: &mut HudBatch, cam: &NativeCamera, dist: 
             }
         }
         if let Some(c) = cache.as_mut() {
-            c.blocks = scan(game, dist, &c.wanted, px, pz);
+            c.blocks = scan(game, dist, &c.wanted, px, pz, cam.position);
             c.when = now;
             c.dist = dist;
             c.dimension = cam.dimension.clone();
@@ -423,21 +508,31 @@ fn draw_blocks(game: &Game<'_>, batch: &mut HudBatch, cam: &NativeCamera, dist: 
     let Some(c) = cache.as_ref() else {
         return;
     };
-    let color = 0xFF00_FFFF;
-    for pos in &c.blocks {
+    let mut drawn = 0usize;
+    for &(pos, class) in &c.blocks {
         let min = [pos[0] as f64, pos[1] as f64, pos[2] as f64];
         let max = [
             pos[0] as f64 + 1.0,
             pos[1] as f64 + 1.0,
             pos[2] as f64 + 1.0,
         ];
-        if let Some(rect) = screen_rect(cam, min, max, w, h) {
-            outline(game, batch, rect, color);
+        let Some(rect) = screen_rect(cam, min, max, w, h) else {
+            continue;
+        };
+        // Skip boxes too small to read on screen: far blocks would flood the view.
+        if rect[2] < 4.0 && rect[3] < 4.0 {
+            continue;
+        }
+        outline(game, batch, rect, BLOCK_CATS[usize::from(class).min(4)].3);
+        drawn += 1;
+        if drawn >= MAX_DRAWN {
+            break;
         }
     }
 }
 
-fn draw_entities(game: &Game<'_>, batch: &mut HudBatch, cam: &NativeCamera, dist: i32) {
+fn draw_entities(game: &Game<'_>, batch: &mut HudBatch, cam: &NativeCamera, cfg: &Config) {
+    let dist = cfg.dist;
     let (w, h) = (batch.width, batch.height);
     let maxd2 = (f64::from(dist) * 16.0).powi(2);
     let t = f64::from(cam.partial_tick);
@@ -449,11 +544,10 @@ fn draw_entities(game: &Game<'_>, batch: &mut HudBatch, cam: &NativeCamera, dist
         }
         let id = mob.kind.id.as_str();
         let class = living_class(id, &mob.kind.category);
-        let (key, _, default) = LIVING_CATS[class];
-        if !flag(game, &format!("cat.{key}"), default) {
+        if !cfg.living[class] {
             continue;
         }
-        if !flag(game, &format!("mob.{id}"), true) {
+        if cfg.mob_off.contains(id) {
             continue;
         }
         let from = [mob.previous.x, mob.previous.y, mob.previous.z];
@@ -471,7 +565,7 @@ fn draw_entities(game: &Game<'_>, batch: &mut HudBatch, cam: &NativeCamera, dist
         }
     }
     // Dropped items.
-    if flag(game, "cat.item", true) && flag(game, "kind.item", true) {
+    if cfg.nonliving[0] {
         for item in game.dropped.iter() {
             let from = [item.previous.x, item.previous.y, item.previous.z];
             let to = [item.position.x, item.position.y, item.position.z];
@@ -487,7 +581,7 @@ fn draw_entities(game: &Game<'_>, batch: &mut HudBatch, cam: &NativeCamera, dist
         }
     }
     // Experience orbs.
-    if flag(game, "cat.orb", true) && flag(game, "kind.orb", true) {
+    if cfg.nonliving[4] {
         for orb in game.orbs.iter() {
             let from = [orb.previous.x, orb.previous.y, orb.previous.z];
             let to = [orb.position.x, orb.position.y, orb.position.z];
@@ -503,7 +597,7 @@ fn draw_entities(game: &Game<'_>, batch: &mut HudBatch, cam: &NativeCamera, dist
         }
     }
     // Projectiles: arrows, snowballs, ender pearls, potions, fireballs...
-    if flag(game, "cat.projectile", false) && flag(game, "kind.projectile", true) {
+    if cfg.nonliving[1] {
         for projectile in game.creatures.projectiles.iter() {
             let from = [
                 projectile.previous.x,
@@ -523,7 +617,7 @@ fn draw_entities(game: &Game<'_>, batch: &mut HudBatch, cam: &NativeCamera, dist
         }
     }
     // Explosives: primed TNT.
-    if flag(game, "cat.explosive", false) && flag(game, "kind.tnt", true) {
+    if cfg.nonliving[3] {
         for tnt in game.tnts.iter() {
             let from = [tnt.previous.x, tnt.previous.y, tnt.previous.z];
             let to = [tnt.position.x, tnt.position.y, tnt.position.z];
@@ -540,8 +634,8 @@ fn draw_entities(game: &Game<'_>, batch: &mut HudBatch, cam: &NativeCamera, dist
         }
     }
     // Vehicles: boats and minecarts.
-    if flag(game, "cat.vehicle", true) {
-        if flag(game, "kind.boat", true) {
+    if cfg.nonliving[2] {
+        {
             for boat in game.boats.iter() {
                 let from = [boat.previous.x, boat.previous.y, boat.previous.z];
                 let to = [boat.position.x, boat.position.y, boat.position.z];
@@ -556,7 +650,7 @@ fn draw_entities(game: &Game<'_>, batch: &mut HudBatch, cam: &NativeCamera, dist
                 }
             }
         }
-        if flag(game, "kind.minecart", true) {
+        {
             for cart in game.carts.iter() {
                 let from = [cart.previous.x, cart.previous.y, cart.previous.z];
                 let to = [cart.position.x, cart.position.y, cart.position.z];
@@ -573,7 +667,7 @@ fn draw_entities(game: &Game<'_>, batch: &mut HudBatch, cam: &NativeCamera, dist
         }
     }
     // Other entities: item frames, paintings and falling blocks.
-    if flag(game, "cat.other", false) && flag(game, "kind.other", true) {
+    if cfg.nonliving[5] {
         for frame in &game.item_frames {
             let p = frame.pos;
             let min = [p[0] as f64, p[1] as f64, p[2] as f64];
@@ -615,12 +709,12 @@ pub fn draw(game: &Game<'_>, batch: &mut HudBatch) {
     if batch.width <= 0.0 || batch.height <= 0.0 {
         return;
     }
-    let dist = distance(game);
-    if flag(game, "esp.block", false) {
-        draw_blocks(game, batch, &cam, dist);
+    let cfg = config(game);
+    if cfg.block_on {
+        draw_blocks(game, batch, &cam, &cfg);
     }
-    if flag(game, "esp.entity", true) {
-        draw_entities(game, batch, &cam, dist);
+    if cfg.entity_on {
+        draw_entities(game, batch, &cam, &cfg);
     }
 }
 
