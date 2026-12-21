@@ -16,7 +16,6 @@ use horizon_world::registry::BlockStateId;
 use std::collections::HashMap;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, Instant};
 
 pub const ID: &str = "hawkeye";
 pub const NAME: &str = "鹰眼";
@@ -24,8 +23,6 @@ pub const VERSION: &str = "0.1.0";
 pub const DESCRIPTION: &str = "实体透视与方块透视：屏幕空间 2D 描边（Options → Mods 里设置）。";
 
 const PAGE_SIZE: usize = 8;
-const MAX_BLOCKS: usize = 40000;
-const MAX_DRAWN: usize = 800;
 
 /// (setting key, label, default on)
 const LIVING_CATS: [(&str, &str, bool); 4] = [
@@ -108,21 +105,23 @@ fn colour_index(game: &Game<'_>, key: &str, default: usize) -> usize {
         .unwrap_or(default)
 }
 
+/// The line widths the setting steps through, in GUI pixels (0.5 = half a GUI pixel,
+/// a screen pixel and a half at the usual GUI scales): thin first.
+const WIDTHS: [f32; 9] = [0.5, 0.75, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0];
+
 fn line_width(game: &Game<'_>) -> f32 {
     game.native_setting(ID, "width")
         .and_then(|v| v.trim().parse::<f32>().ok())
         .unwrap_or(1.0)
-        .clamp(1.0, 4.0)
+        .clamp(0.25, 16.0)
 }
 
 fn next_width(w: f32) -> f32 {
-    let n = w.round() as i32;
-    match n {
-        1 => 2.0,
-        2 => 3.0,
-        3 => 4.0,
-        _ => 1.0,
-    }
+    WIDTHS
+        .iter()
+        .copied()
+        .find(|&v| v > w + 0.01)
+        .unwrap_or(WIDTHS[0])
 }
 
 /// Mob ids (without `minecraft:`) that are neutral, not hostile.
@@ -176,11 +175,10 @@ struct Cache {
     generation: u64,
     wanted: HashMap<u32, u8>,
     blocks: Vec<([i32; 3], u8)>,
-    when: Instant,
     dist: i32,
     dimension: String,
-    cx: i32,
-    cz: i32,
+    revision: u64,
+    membership: u64,
 }
 
 static CACHE: Mutex<Option<Cache>> = Mutex::new(None);
@@ -418,11 +416,7 @@ fn scan(
     at: [f64; 3],
 ) -> Vec<([i32; 3], u8)> {
     let mut out: Vec<([i32; 3], u8)> = Vec::new();
-    let mut full = false;
     for (&(cx, cz), chunk) in &game.world.chunks {
-        if full {
-            break;
-        }
         if (cx - cx0).abs() > dist || (cz - cz0).abs() > dist {
             continue;
         }
@@ -439,21 +433,14 @@ fn scan(
                             let lz = ((i >> 4) & 15) as i32;
                             let ly = ((i >> 8) & 15) as i32;
                             out.push(([cx * 16 + lx, y + ly, cz * 16 + lz], class));
-                            if out.len() >= MAX_BLOCKS {
-                                full = true;
-                                break;
-                            }
                         }
                     }
                 }
             }
-            if full {
-                break;
-            }
             y += 16;
         }
     }
-    // Nearest first, so the draw limit keeps what is close when there are too many.
+    // Nearest first: when there are more than can be drawn smoothly the near ones stay.
     out.sort_by_key(|([x, y, z], _)| {
         let dx = f64::from(*x) + 0.5 - at[0];
         let dy = f64::from(*y) + 0.5 - at[1];
@@ -465,56 +452,6 @@ fn scan(
 
 // ---------------------------------------------------------------------------
 // Drawing
-
-fn screen_rect(
-    cam: &NativeCamera,
-    min: [f64; 3],
-    max: [f64; 3],
-    w: f32,
-    h: f32,
-) -> Option<[f32; 4]> {
-    let view = glam::Mat4::from_cols_array(&cam.view);
-    let projection = glam::Mat4::from_cols_array(&cam.projection);
-    let m = projection * view;
-    let mut x0 = f32::INFINITY;
-    let mut y0 = f32::INFINITY;
-    let mut x1 = f32::NEG_INFINITY;
-    let mut y1 = f32::NEG_INFINITY;
-    for i in 0..8u8 {
-        let p = [
-            if i & 1 == 0 { min[0] } else { max[0] },
-            if i & 2 == 0 { min[1] } else { max[1] },
-            if i & 4 == 0 { min[2] } else { max[2] },
-        ];
-        let rel = glam::Vec3::new(
-            (p[0] - cam.position[0]) as f32,
-            (p[1] - cam.position[1]) as f32,
-            (p[2] - cam.position[2]) as f32,
-        );
-        let clip = m * rel.extend(1.0);
-        if clip.w <= cam.near {
-            return None;
-        }
-        let ndc = clip.truncate() / clip.w;
-        let sx = (ndc.x * 0.5 + 0.5) * w;
-        let sy = (0.5 - ndc.y * 0.5) * h;
-        x0 = x0.min(sx);
-        y0 = y0.min(sy);
-        x1 = x1.max(sx);
-        y1 = y1.max(sy);
-    }
-    if !(x0.is_finite() && y0.is_finite() && x1.is_finite() && y1.is_finite()) {
-        return None;
-    }
-    let x0 = x0.max(-4000.0);
-    let y0 = y0.max(-4000.0);
-    let x1 = x1.min(w + 4000.0);
-    let y1 = y1.min(h + 4000.0);
-    if x1 <= x0 || y1 <= y0 {
-        return None;
-    }
-    Some([x0, y0, x1 - x0, y1 - y0])
-}
 
 fn project(cam: &NativeCamera, p: [f64; 3], w: f32, h: f32) -> Option<[f32; 2]> {
     let rel = glam::Vec3::new(
@@ -551,20 +488,45 @@ fn line_quad(a: [f32; 2], b: [f32; 2], t: f32) -> [[f32; 2]; 4] {
     ]
 }
 
+/// One box's twelve edges in the air, as thin screen-space quads (the block and
+/// entity outline both): corners of `min`..`max` projected, the cube edges drawn.
+fn draw_box(
+    game: &Game<'_>,
+    batch: &mut HudBatch,
+    cam: &NativeCamera,
+    min: [f64; 3],
+    max: [f64; 3],
+    colour: u32,
+    width: f32,
+) {
+    let (w, h) = (batch.width, batch.height);
+    let mut pts = [[0.0f32; 2]; 8];
+    for (i, slot) in pts.iter_mut().enumerate() {
+        let p = [
+            if i & 1 == 0 { min[0] } else { max[0] },
+            if i & 2 == 0 { min[1] } else { max[1] },
+            if i & 4 == 0 { min[2] } else { max[2] },
+        ];
+        match project(cam, p, w, h) {
+            Some(q) => *slot = q,
+            None => return,
+        }
+    }
+    let [a, r, g, b] = colour.to_be_bytes();
+    let color = horizon_client::hud::rgba(r, g, b, a);
+    let atlas = &game.gui.atlas;
+    for &(i, j) in &CUBE_EDGES {
+        let quad = line_quad(pts[usize::from(i)], pts[usize::from(j)], width.max(0.25));
+        batch.fill_quad(atlas, quad, color);
+    }
+}
+
 /// The twelve edges of a unit cube, by corner: bit 0 x, bit 1 y, bit 2 z.
 const CUBE_EDGES: [(u8, u8); 12] = [
     (0, 1), (2, 3), (4, 5), (6, 7),
     (0, 2), (1, 3), (4, 6), (5, 7),
     (0, 4), (1, 5), (2, 6), (3, 7),
 ];
-
-fn outline(game: &Game<'_>, batch: &mut HudBatch, rect: [f32; 4], color: u32, t: f32) {
-    let [x, y, w, h] = rect;
-    game.native_fill(batch, [x, y, w.max(t), t], color);
-    game.native_fill(batch, [x, y + h - t, w.max(t), t], color);
-    game.native_fill(batch, [x, y, t, h.max(t)], color);
-    game.native_fill(batch, [x + w - t, y, t, h.max(t)], color);
-}
 
 fn lerp3(a: [f64; 3], b: [f64; 3], t: f64) -> [f64; 3] {
     [
@@ -582,11 +544,13 @@ fn too_far(p: [f64; 3], cam: [f64; 3], maxd2: f64) -> bool {
 
 fn draw_blocks(game: &Game<'_>, batch: &mut HudBatch, cam: &NativeCamera, cfg: &Config) {
     let dist = cfg.dist;
-    let (w, h) = (batch.width, batch.height);
-    let now = Instant::now();
     let generation = GEN.load(Ordering::Relaxed);
     let px = (cam.position[0] / 16.0).floor() as i32;
     let pz = (cam.position[2] / 16.0).floor() as i32;
+    // Rescan only when a block changed (world.revision) or a chunk came or went
+    // (membership_revision), or when the settings, the distance or the dimension did.
+    let revision = game.world.revision;
+    let membership = game.world.chunks.membership_revision();
     let stale = {
         let cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
         match cache.as_ref() {
@@ -595,9 +559,8 @@ fn draw_blocks(game: &Game<'_>, batch: &mut HudBatch, cam: &NativeCamera, cfg: &
                 c.generation != generation
                     || c.dist != dist
                     || c.dimension != cam.dimension
-                    || c.cx != px
-                    || c.cz != pz
-                    || now.duration_since(c.when) > Duration::from_millis(1500)
+                    || c.revision != revision
+                    || c.membership != membership
             }
         }
     };
@@ -616,78 +579,40 @@ fn draw_blocks(game: &Game<'_>, batch: &mut HudBatch, cam: &NativeCamera, cfg: &
                         generation,
                         wanted,
                         blocks: Vec::new(),
-                        when: now,
                         dist,
                         dimension: cam.dimension.clone(),
-                        cx: px,
-                        cz: pz,
+                        revision,
+                        membership,
                     });
                 }
             }
         }
         if let Some(c) = cache.as_mut() {
             c.blocks = scan(game, dist, &c.wanted, px, pz, cam.position);
-            c.when = now;
             c.dist = dist;
             c.dimension = cam.dimension.clone();
-            c.cx = px;
-            c.cz = pz;
+            c.revision = revision;
+            c.membership = membership;
         }
     }
     let cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
     let Some(c) = cache.as_ref() else {
         return;
     };
-    let atlas = &game.gui.atlas;
-    let mut drawn = 0usize;
     for &(pos, class) in &c.blocks {
         let colour = cfg.block_colors[usize::from(class).min(4)];
-        let [a, r, g, b] = colour.to_be_bytes();
-        let color = horizon_client::hud::rgba(r, g, b, a);
-        let mut pts = [[0.0f32; 2]; 8];
-        let mut ok = true;
-        for (i, slot) in pts.iter_mut().enumerate() {
-            let p = [
-                f64::from(pos[0]) + (i & 1) as f64,
-                f64::from(pos[1]) + ((i >> 1) & 1) as f64,
-                f64::from(pos[2]) + ((i >> 2) & 1) as f64,
-            ];
-            match project(cam, p, w, h) {
-                Some(q) => *slot = q,
-                None => {
-                    ok = false;
-                    break;
-                }
-            }
-        }
-        if !ok {
-            continue;
-        }
-        // Skip cubes too small to read on screen: far blocks would flood the view.
-        let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
-        for q in &pts {
-            x0 = x0.min(q[0]);
-            y0 = y0.min(q[1]);
-            x1 = x1.max(q[0]);
-            y1 = y1.max(q[1]);
-        }
-        if x1 - x0 < 4.0 && y1 - y0 < 4.0 {
-            continue;
-        }
-        for &(i, j) in &CUBE_EDGES {
-            let quad = line_quad(pts[usize::from(i)], pts[usize::from(j)], cfg.width.max(1.0));
-            batch.fill_quad(atlas, quad, color);
-        }
-        drawn += 1;
-        if drawn >= MAX_DRAWN {
-            break;
-        }
+        let min = [
+            f64::from(pos[0]),
+            f64::from(pos[1]),
+            f64::from(pos[2]),
+        ];
+        let max = [min[0] + 1.0, min[1] + 1.0, min[2] + 1.0];
+        draw_box(game, batch, cam, min, max, colour, cfg.width);
     }
 }
 
 fn draw_entities(game: &Game<'_>, batch: &mut HudBatch, cam: &NativeCamera, cfg: &Config) {
     let dist = cfg.dist;
-    let (w, h) = (batch.width, batch.height);
     let maxd2 = (f64::from(dist) * 16.0).powi(2);
     let t = f64::from(cam.partial_tick);
     let cams = cam.position;
@@ -702,9 +627,7 @@ fn draw_entities(game: &Game<'_>, batch: &mut HudBatch, cam: &NativeCamera, cfg:
             }
             let min = [p[0] - 0.125, p[1], p[2] - 0.125];
             let max = [p[0] + 0.125, p[1] + 0.25, p[2] + 0.125];
-            if let Some(rect) = screen_rect(cam, min, max, w, h) {
-                outline(game, batch, rect, cfg.nonliving_colors[0], cfg.width);
-            }
+            draw_box(game, batch, cam, min, max, cfg.nonliving_colors[0], cfg.width);
         }
     }
     // Experience orbs.
@@ -718,9 +641,7 @@ fn draw_entities(game: &Game<'_>, batch: &mut HudBatch, cam: &NativeCamera, cfg:
             }
             let min = [p[0] - 0.15, p[1], p[2] - 0.15];
             let max = [p[0] + 0.15, p[1] + 0.3, p[2] + 0.15];
-            if let Some(rect) = screen_rect(cam, min, max, w, h) {
-                outline(game, batch, rect, cfg.nonliving_colors[4], cfg.width);
-            }
+            draw_box(game, batch, cam, min, max, cfg.nonliving_colors[4], cfg.width);
         }
     }
     // Projectiles: arrows, snowballs, ender pearls, potions, fireballs...
@@ -738,9 +659,7 @@ fn draw_entities(game: &Game<'_>, batch: &mut HudBatch, cam: &NativeCamera, cfg:
             }
             let min = [p[0] - 0.2, p[1] - 0.05, p[2] - 0.2];
             let max = [p[0] + 0.2, p[1] + 0.35, p[2] + 0.2];
-            if let Some(rect) = screen_rect(cam, min, max, w, h) {
-                outline(game, batch, rect, cfg.nonliving_colors[1], cfg.width);
-            }
+            draw_box(game, batch, cam, min, max, cfg.nonliving_colors[1], cfg.width);
         }
     }
     // Explosives: primed TNT.
@@ -755,9 +674,7 @@ fn draw_entities(game: &Game<'_>, batch: &mut HudBatch, cam: &NativeCamera, cfg:
             let half = 0.49;
             let min = [p[0] - half, p[1], p[2] - half];
             let max = [p[0] + half, p[1] + 0.98, p[2] + half];
-            if let Some(rect) = screen_rect(cam, min, max, w, h) {
-                outline(game, batch, rect, cfg.nonliving_colors[3], cfg.width);
-            }
+            draw_box(game, batch, cam, min, max, cfg.nonliving_colors[3], cfg.width);
         }
     }
     // Vehicles: boats and minecarts.
@@ -772,9 +689,7 @@ fn draw_entities(game: &Game<'_>, batch: &mut HudBatch, cam: &NativeCamera, cfg:
                 }
                 let min = [p[0] - 0.7, p[1], p[2] - 0.7];
                 let max = [p[0] + 0.7, p[1] + 0.6, p[2] + 0.7];
-                if let Some(rect) = screen_rect(cam, min, max, w, h) {
-                    outline(game, batch, rect, cfg.nonliving_colors[2], cfg.width);
-                }
+                draw_box(game, batch, cam, min, max, cfg.nonliving_colors[2], cfg.width);
             }
         }
         {
@@ -787,9 +702,7 @@ fn draw_entities(game: &Game<'_>, batch: &mut HudBatch, cam: &NativeCamera, cfg:
                 }
                 let min = [p[0] - 0.49, p[1], p[2] - 0.49];
                 let max = [p[0] + 0.49, p[1] + 0.7, p[2] + 0.49];
-                if let Some(rect) = screen_rect(cam, min, max, w, h) {
-                    outline(game, batch, rect, cfg.nonliving_colors[2], cfg.width);
-                }
+                draw_box(game, batch, cam, min, max, cfg.nonliving_colors[2], cfg.width);
             }
         }
     }
@@ -799,15 +712,11 @@ fn draw_entities(game: &Game<'_>, batch: &mut HudBatch, cam: &NativeCamera, cfg:
             let p = frame.pos;
             let min = [p[0] as f64, p[1] as f64, p[2] as f64];
             let max = [min[0] + 1.0, min[1] + 1.0, min[2] + 1.0];
-            if let Some(rect) = screen_rect(cam, min, max, w, h) {
-                outline(game, batch, rect, cfg.nonliving_colors[5], cfg.width);
-            }
+            draw_box(game, batch, cam, min, max, cfg.nonliving_colors[5], cfg.width);
         }
         for painting in &game.paintings {
             let (min, max) = painting.bounds();
-            if let Some(rect) = screen_rect(cam, min, max, w, h) {
-                outline(game, batch, rect, cfg.nonliving_colors[5], cfg.width);
-            }
+            draw_box(game, batch, cam, min, max, cfg.nonliving_colors[5], cfg.width);
         }
         for falling in game.falling.iter() {
             let from = [falling.previous.x, falling.previous.y, falling.previous.z];
@@ -818,9 +727,7 @@ fn draw_entities(game: &Game<'_>, batch: &mut HudBatch, cam: &NativeCamera, cfg:
             }
             let min = [p[0] - 0.49, p[1], p[2] - 0.49];
             let max = [p[0] + 0.49, p[1] + 0.98, p[2] + 0.49];
-            if let Some(rect) = screen_rect(cam, min, max, w, h) {
-                outline(game, batch, rect, cfg.nonliving_colors[5], cfg.width);
-            }
+            draw_box(game, batch, cam, min, max, cfg.nonliving_colors[5], cfg.width);
         }
     }
 }
@@ -940,7 +847,7 @@ pub fn settings(game: &Game<'_>) -> Vec<String> {
             format!("实体透视：{}", onoff(flag(game, "esp.entity", true))),
             format!("方块透视：{}", onoff(flag(game, "esp.block", false))),
             format!("渲染距离：{} 区块", distance(game)),
-            format!("线条粗细：{} px", line_width(game) as i32),
+            format!("线条粗细：{} px", line_width(game)),
             "生物类别 ▸".into(),
             "其他实体类别 ▸".into(),
             "方块类别 ▸".into(),
