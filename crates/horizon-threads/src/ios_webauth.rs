@@ -22,14 +22,14 @@ enum Outcome {
 static OUTCOME: Mutex<Option<Outcome>> = Mutex::new(None);
 static WAKE: Condvar = Condvar::new();
 
-/// The AuthenticationServices framework's classes (`ASWebAuthenticationSession`) are found
-/// by name at run time; naming one of its constants links the framework in first.
+// The AuthenticationServices framework's classes (`ASWebAuthenticationSession`) are found
+// by name at run time; naming one of its constants links the framework in first.
 #[link(name = "AuthenticationServices", kind = "framework")]
 unsafe extern "C" {
     static ASWebAuthenticationSessionErrorDomain: *const std::ffi::c_void;
 }
 
-/// The object `ASWebAuthenticationSession` asks for the window to present the sheet over.
+// The object `ASWebAuthenticationSession` asks for the window to present the sheet over.
 define_class!(
     // SAFETY: NSObject has no subclassing requirements, and the class has no ivars.
     #[unsafe(super(NSObject))]
@@ -161,7 +161,7 @@ pub fn start(url: &str, callback_scheme: &str) -> Result<(), String> {
             allocated,
             initWithURL: address,
             callbackURLScheme: scheme_text,
-            completionHandler: &**handler
+            completionHandler: &*handler
         ];
         if session.is_null() {
             return Err("The sign-in sheet could not be opened.".into());
