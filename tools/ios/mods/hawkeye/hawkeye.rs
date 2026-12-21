@@ -845,14 +845,14 @@ pub fn settings(game: &Game<'_>) -> Vec<String> {
     match page {
         Page::Main => vec![
             format!("实体透视：{}", onoff(flag(game, "esp.entity", true))),
+            "── 生物类别 ▸".into(),
+            "── 其他实体类别 ▸".into(),
+            "── 实体列表（开关）▸".into(),
             format!("方块透视：{}", onoff(flag(game, "esp.block", false))),
+            "── 方块类别 ▸".into(),
+            "── 方块列表（开关）▸".into(),
             format!("渲染距离：{} 区块", distance(game)),
             format!("线条粗细：{} px", line_width(game)),
-            "生物类别 ▸".into(),
-            "其他实体类别 ▸".into(),
-            "方块类别 ▸".into(),
-            "生物类型 ▸".into(),
-            "方块类型 ▸".into(),
             "颜色 ▸".into(),
         ],
         Page::Colours => {
@@ -926,6 +926,16 @@ pub fn settings(game: &Game<'_>) -> Vec<String> {
     }
 }
 
+fn open_list_screen(game: &mut Game<'_>, list: ListKind) {
+    {
+        let mut st = SCREEN_STATE.lock().unwrap_or_else(|e| e.into_inner());
+        st.list = list;
+        st.scroll = 0.0;
+        st.drag = None;
+    }
+    game.native_mod_screen_open(ID);
+}
+
 pub fn click(game: &mut Game<'_>, button: usize) {
     let (page, lp) = page_state();
     match page {
@@ -934,25 +944,25 @@ pub fn click(game: &mut Game<'_>, button: usize) {
                 let on = flag(game, "esp.entity", true);
                 put(game, "esp.entity", !on);
             }
-            1 => {
+            1 => set_page(Page::Living),
+            2 => set_page(Page::NonLiving),
+            3 => open_list_screen(game, ListKind::Mobs),
+            4 => {
                 let on = flag(game, "esp.block", false);
                 put(game, "esp.block", !on);
             }
-            2 => {
+            5 => set_page(Page::BlockCat),
+            6 => open_list_screen(game, ListKind::Blocks),
+            7 => {
                 let next = next_distance(distance(game));
                 game.native_set_setting(ID, "distance", &next.to_string());
                 GEN.fetch_add(1, Ordering::Relaxed);
             }
-            3 => {
+            8 => {
                 let next = next_width(line_width(game));
                 game.native_set_setting(ID, "width", &format!("{next}"));
                 GEN.fetch_add(1, Ordering::Relaxed);
             }
-            4 => set_page(Page::Living),
-            5 => set_page(Page::NonLiving),
-            6 => set_page(Page::BlockCat),
-            7 => set_page(Page::MobList),
-            8 => set_page(Page::BlockList),
             9 => set_page(Page::Colours),
             _ => {}
         },
@@ -1040,4 +1050,376 @@ pub fn click(game: &mut Game<'_>, button: usize) {
             }
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// The list screen (native_mod_screen_open): one long scrollable list with a
+// switch per row and category headers, like Meteor's Select entities screen.
+
+use horizon_client::mod_api::NativeScreenView;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ListKind {
+    Mobs,
+    Blocks,
+}
+
+struct ScreenState {
+    list: ListKind,
+    scroll: f32,
+    drag: Option<f32>,
+}
+
+static SCREEN_STATE: Mutex<ScreenState> = Mutex::new(ScreenState {
+    list: ListKind::Mobs,
+    scroll: 0.0,
+    drag: None,
+});
+static SCREEN_SIZE: Mutex<(f32, f32)> = Mutex::new((0.0, 0.0));
+
+const PANEL_W: f32 = 300.0;
+const ROW_H: f32 = 12.0;
+const HEAD_H: f32 = 14.0;
+const TITLE_H: f32 = 18.0;
+
+enum Row {
+    Header(&'static str),
+    Item {
+        label: String,
+        key: String,
+        on: bool,
+    },
+}
+
+fn row_height(row: &Row) -> f32 {
+    match row {
+        Row::Header(_) => HEAD_H,
+        Row::Item { .. } => ROW_H,
+    }
+}
+
+fn total_height(rows: &[Row]) -> f32 {
+    rows.iter().map(row_height).sum()
+}
+
+fn mob_label(id: &str) -> String {
+    let bare = id.strip_prefix("minecraft:").unwrap_or(id);
+    match crate::game::hawkeye_names::lookup(crate::game::hawkeye_names::ENTITY_ZH, bare) {
+        Some(name) => name.to_owned(),
+        None => bare.to_owned(),
+    }
+}
+
+fn block_label(name: &str) -> String {
+    let bare = name.strip_prefix("minecraft:").unwrap_or(name);
+    match crate::game::hawkeye_names::lookup(crate::game::hawkeye_names::BLOCK_ZH, bare) {
+        Some(name) => name.to_owned(),
+        None => bare.replace('_', " "),
+    }
+}
+
+fn screen_rows(game: &Game<'_>, cfg: &Config, list: ListKind) -> Vec<Row> {
+    let mut rows = Vec::new();
+    match list {
+        ListKind::Mobs => {
+            let mut items: Vec<(usize, String, String, bool)> = Vec::new();
+            for (id, kind) in game.res.mob_types() {
+                let class = living_class(id, &kind.category);
+                items.push((
+                    class,
+                    mob_label(id),
+                    id.clone(),
+                    !cfg.mob_off.contains(id.as_str()),
+                ));
+            }
+            items.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+            let mut current = usize::MAX;
+            for (class, label, id, on) in items {
+                if class != current {
+                    current = class;
+                    rows.push(Row::Header(LIVING_CATS[class].1));
+                }
+                rows.push(Row::Item {
+                    label,
+                    key: format!("mob.{id}"),
+                    on,
+                });
+            }
+        }
+        ListKind::Blocks => {
+            let mut items: Vec<(usize, String, String, bool)> = Vec::new();
+            for name in block_names(game) {
+                let class = block_class(&name);
+                items.push((
+                    class,
+                    block_label(&name),
+                    name.clone(),
+                    !cfg.block_off.contains(name.as_str()),
+                ));
+            }
+            items.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+            let mut current = usize::MAX;
+            for (class, label, name, on) in items {
+                if class != current {
+                    current = class;
+                    rows.push(Row::Header(BLOCK_CATS[class].1));
+                }
+                rows.push(Row::Item {
+                    label,
+                    key: format!("blk.{name}"),
+                    on,
+                });
+            }
+        }
+    }
+    rows
+}
+
+struct Panel {
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    list_y: f32,
+    list_h: f32,
+}
+
+fn panel_for(w: f32, h: f32) -> Panel {
+    let pw = PANEL_W.min((w - 20.0).max(120.0));
+    let ph = (h - 40.0).min(420.0);
+    let x = (w - pw) * 0.5;
+    let y = (h - ph) * 0.5;
+    Panel {
+        x,
+        y,
+        w: pw,
+        h: ph,
+        list_y: y + TITLE_H + 4.0,
+        list_h: ph - TITLE_H - 8.0,
+    }
+}
+
+/// The two tabs at the top right of the title bar: (rect, ListKind).
+fn tab_rects(p: &Panel) -> [([f32; 4], ListKind); 2] {
+    let tw = 44.0;
+    let th = TITLE_H - 4.0;
+    [
+        (
+            [p.x + p.w - 2.0 * tw - 6.0, p.y + 3.0, tw, th],
+            ListKind::Mobs,
+        ),
+        ([p.x + p.w - tw - 4.0, p.y + 3.0, tw, th], ListKind::Blocks),
+    ]
+}
+
+fn hit(rect: [f32; 4], at: [f32; 2]) -> bool {
+    at[0] >= rect[0]
+        && at[0] <= rect[0] + rect[2]
+        && at[1] >= rect[1]
+        && at[1] <= rect[1] + rect[3]
+}
+
+fn in_our_screen(game: &Game<'_>, view: &NativeScreenView<'_>) -> bool {
+    view.id == "mod" && game.native_mod_screen() == Some(ID)
+}
+
+/// (track x, track y, track h, thumb y, thumb h) of the scrollbar.
+fn scrollbar_geom(p: &Panel, total: f32, scroll: f32) -> (f32, f32, f32, f32, f32) {
+    let tx = p.x + p.w - 9.0;
+    let ty = p.list_y;
+    let th = p.list_h;
+    let frac = if total > th { th / total } else { 1.0 };
+    let thumb_h = (th * frac).max(18.0).min(th);
+    let max = (total - th).max(0.0);
+    let pos = if max > 0.0 {
+        (scroll / max).clamp(0.0, 1.0) * (th - thumb_h)
+    } else {
+        0.0
+    };
+    (tx, ty, th, ty + pos, thumb_h)
+}
+
+fn clamp_scroll(st: &mut ScreenState, view_h: f32, total: f32) {
+    let max = (total - view_h).max(0.0);
+    st.scroll = st.scroll.clamp(0.0, max);
+}
+
+pub fn screen_draw(game: &Game<'_>, batch: &mut HudBatch, view: &NativeScreenView<'_>) {
+    if !in_our_screen(game, view) {
+        return;
+    }
+    let (w, h) = (batch.width, batch.height);
+    *SCREEN_SIZE.lock().unwrap_or_else(|e| e.into_inner()) = (w, h);
+    let cfg = config(game);
+    let mut slot = SCREEN_STATE.lock().unwrap_or_else(|e| e.into_inner());
+    let st = &mut *slot;
+    let p = panel_for(w, h);
+    let rows = screen_rows(game, &cfg, st.list);
+    let total = total_height(&rows);
+    clamp_scroll(st, p.list_h, total);
+
+    // Dim the world behind, then the panel.
+    game.native_fill(batch, [0.0, 0.0, w, h], 0x6600_0000);
+    game.native_fill(batch, [p.x, p.y, p.w, p.h], 0xE610_1010);
+    game.native_fill(batch, [p.x, p.y, p.w, 1.0], 0xFF80_80FF);
+    game.native_fill(batch, [p.x, p.y + p.h - 1.0, p.w, 1.0], 0xFF80_80FF);
+
+    let title = match st.list {
+        ListKind::Mobs => "鹰眼 · 实体选择",
+        ListKind::Blocks => "鹰眼 · 方块选择",
+    };
+    game.native_text(batch, title, [p.x + 6.0, p.y + 5.0], 0xFFFF_FFFF, true);
+    for (rect, kind) in tab_rects(&p) {
+        let active = st.list == kind;
+        game.native_fill(
+            batch,
+            rect,
+            if active { 0xFF40_60C0 } else { 0x8030_3030 },
+        );
+        let text = match kind {
+            ListKind::Mobs => "实体",
+            ListKind::Blocks => "方块",
+        };
+        game.native_text(batch, text, [rect[0] + 8.0, rect[1] + 2.0], 0xFFFF_FFFF, true);
+    }
+
+    let mouse = view.mouse;
+    let mut y = p.list_y - st.scroll;
+    for row in &rows {
+        let rh = row_height(row);
+        if y + rh > p.list_y && y < p.list_y + p.list_h {
+            match row {
+                Row::Header(text) => {
+                    game.native_fill(
+                        batch,
+                        [p.x + 6.0, y + HEAD_H * 0.5, p.w - 22.0, 1.0],
+                        0xFF60_6060,
+                    );
+                    game.native_text(batch, text, [p.x + 8.0, y + 2.0], 0xFFFF_FF80, true);
+                }
+                Row::Item { label, on, .. } => {
+                    let rect = [p.x + 2.0, y, p.w - 16.0, rh];
+                    if hit(rect, mouse) {
+                        game.native_fill(batch, rect, 0x30FF_FFFF);
+                    }
+                    game.native_text(batch, label, [p.x + 8.0, y + 2.0], 0xFFFF_FFFF, true);
+                    let bx = p.x + p.w - 22.0;
+                    if *on {
+                        game.native_fill(batch, [bx, y + 2.0, 8.0, 8.0], 0xFF40_C040);
+                    } else {
+                        game.native_fill(batch, [bx, y + 2.0, 8.0, 1.0], 0xFFA0_A0A0);
+                        game.native_fill(batch, [bx, y + 9.0, 8.0, 1.0], 0xFFA0_A0A0);
+                        game.native_fill(batch, [bx, y + 2.0, 1.0, 8.0], 0xFFA0_A0A0);
+                        game.native_fill(batch, [bx + 7.0, y + 2.0, 1.0, 8.0], 0xFFA0_A0A0);
+                    }
+                }
+            }
+        }
+        y += rh;
+    }
+
+    // The scrollbar: track and thumb.
+    let (tx, ty, th, thumb_y, thumb_h) = scrollbar_geom(&p, total, st.scroll);
+    game.native_fill(batch, [tx, ty, 4.0, th], 0x6040_4040);
+    game.native_fill(batch, [tx, thumb_y, 4.0, thumb_h], 0xFFB0_B0B0);
+
+    let hint = "点一行开关 · 右侧滑块拖动滚动 · Esc 关闭";
+    game.native_text(batch, hint, [p.x + 6.0, p.y + p.h + 4.0], 0xFFC0_C0C0, true);
+}
+
+pub fn screen_pressed(game: &Game<'_>, view: &NativeScreenView<'_>, button: i32) {
+    if button != 0 || !in_our_screen(game, view) {
+        return;
+    }
+    let (w, h) = *SCREEN_SIZE.lock().unwrap_or_else(|e| e.into_inner());
+    if w <= 0.0 {
+        return;
+    }
+    let cfg = config(game);
+    let p = panel_for(w, h);
+    let mouse = view.mouse;
+    for (rect, kind) in tab_rects(&p) {
+        if hit(rect, mouse) {
+            let mut st = SCREEN_STATE.lock().unwrap_or_else(|e| e.into_inner());
+            st.list = kind;
+            st.scroll = 0.0;
+            return;
+        }
+    }
+    let mut slot = SCREEN_STATE.lock().unwrap_or_else(|e| e.into_inner());
+    let st = &mut *slot;
+    let rows = screen_rows(game, &cfg, st.list);
+    let total = total_height(&rows);
+    clamp_scroll(st, p.list_h, total);
+    let (tx, ty, th, thumb_y, thumb_h) = scrollbar_geom(&p, total, st.scroll);
+    if mouse[0] >= tx - 4.0 && mouse[0] <= tx + 8.0 && mouse[1] >= ty && mouse[1] <= ty + th {
+        if mouse[1] >= thumb_y && mouse[1] <= thumb_y + thumb_h {
+            st.drag = Some(mouse[1] - thumb_y);
+        }
+        return;
+    }
+    let mut y = p.list_y - st.scroll;
+    let mut toggle: Option<(String, bool)> = None;
+    for row in &rows {
+        let rh = row_height(row);
+        if y + rh > p.list_y
+            && y < p.list_y + p.list_h
+            && mouse[0] >= p.x
+            && mouse[0] <= p.x + p.w
+            && mouse[1] >= y
+            && mouse[1] < y + rh
+        {
+            if let Row::Item { key, on, .. } = row {
+                toggle = Some((key.clone(), !*on));
+            }
+        }
+        y += rh;
+    }
+    drop(slot);
+    if let Some((key, on)) = toggle {
+        put(game, &key, on);
+    }
+}
+
+pub fn screen_released(game: &Game<'_>, view: &NativeScreenView<'_>, button: i32) {
+    if button != 0 || !in_our_screen(game, view) {
+        return;
+    }
+    let mut st = SCREEN_STATE.lock().unwrap_or_else(|e| e.into_inner());
+    st.drag = None;
+}
+
+pub fn screen_dragged(
+    game: &Game<'_>,
+    view: &NativeScreenView<'_>,
+    button: i32,
+    delta: [f32; 2],
+) {
+    if button != 0 || !in_our_screen(game, view) {
+        return;
+    }
+    let (w, h) = *SCREEN_SIZE.lock().unwrap_or_else(|e| e.into_inner());
+    let cfg = config(game);
+    let mut slot = SCREEN_STATE.lock().unwrap_or_else(|e| e.into_inner());
+    let st = &mut *slot;
+    let Some(grab) = st.drag else {
+        // Dragging elsewhere scrolls the list like a touch screen.
+        st.scroll -= delta[1] * 2.0;
+        return;
+    };
+    let p = panel_for(w, h);
+    let rows = screen_rows(game, &cfg, st.list);
+    let total = total_height(&rows);
+    let (_tx, _ty, th, _thumb_y, thumb_h) = scrollbar_geom(&p, total, st.scroll);
+    let travel = (th - thumb_h).max(1.0);
+    let f = ((view.mouse[1] - grab - p.list_y) / travel).clamp(0.0, 1.0);
+    st.scroll = f * (total - p.list_h).max(0.0);
+}
+
+pub fn screen_scrolled(game: &Game<'_>, view: &NativeScreenView<'_>, scroll: [f64; 2]) {
+    if !in_our_screen(game, view) {
+        return;
+    }
+    let mut st = SCREEN_STATE.lock().unwrap_or_else(|e| e.into_inner());
+    st.scroll -= scroll[1] as f32 * ROW_H * 3.0;
 }
