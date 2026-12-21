@@ -1,12 +1,12 @@
-//! 鹰眼 (hawkeye): entity ESP and block ESP — 2D outlines in screen space.
-//!
-//! Both ESPs project the target's bounding box (an entity's AABB, a block's
-//! 1x1x1 cube) through the camera's view and projection matrices and draw the
-//! bounding rectangle's outline over the HUD layer, through walls.
-//!
-//! Settings live in Options -> Mods (hawkeye): a master switch for each ESP, a
-//! render distance of 4 to 64 chunks, category switches and per-type lists for
-//! mobs, other entities and blocks.
+// 鹰眼 (hawkeye): entity ESP and block ESP — 2D outlines in screen space.
+//
+// Both ESPs project the target's bounding box (an entity's AABB, a block's
+// 1x1x1 cube) through the camera's view and projection matrices and draw the
+// bounding rectangle's outline over the HUD layer, through walls.
+//
+// Settings live in Options -> Mods (hawkeye): a master switch for each ESP, a
+// render distance of 4 to 64 chunks, category switches and per-type lists for
+// mobs, other entities and blocks.
 
 use crate::game::Game;
 use horizon_client::hud::HudBatch;
