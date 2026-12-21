@@ -65,10 +65,31 @@ def fetch(work):
     print(f"{len(listed())} mods fetched and checked")
 
 
+def local_bundles():
+    """Bundles written in this repo (tools/ios/mods/<id>/horizon-mixin.toml), always applied."""
+    root = os.path.join(ROOT, "tools", "ios", "mods")
+    if not os.path.isdir(root):
+        return []
+    found = []
+    for name in sorted(os.listdir(root)):
+        bundle = os.path.join(root, name)
+        if os.path.isfile(os.path.join(bundle, "horizon-mixin.toml")):
+            found.append((name, bundle))
+    return found
+
+
 def apply(work, tool, out):
     inp = os.path.join(work, "mixins-in")
     shutil.rmtree(inp, ignore_errors=True)
     os.makedirs(inp)
+    for name, bundle in local_bundles():
+        dest = os.path.join(inp, name)
+        shutil.copytree(bundle, dest)
+        manifest = os.path.join(dest, "horizon-mixin.toml")
+        text = open(manifest, encoding="utf-8").read()
+        text = re.sub(r'(?m)^horizon_revision\s*=\s*"[0-9a-f]+"',
+                      f'horizon_revision = "{REVISION}"', text)
+        open(manifest, "w", encoding="utf-8", newline="\n").write(text)
     for mod_id, *_ in listed():
         mixins = os.path.join(work, "unpacked", mod_id, "mixins")
         for bundle in sorted(os.listdir(mixins)):
