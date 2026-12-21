@@ -319,7 +319,7 @@ fn screen_rect(
             (p[2] - cam.position[2]) as f32,
         );
         let clip = m * rel.extend(1.0);
-        if clip.w <= 0.001 {
+        if clip.w <= cam.near {
             return None;
         }
         let ndc = clip.truncate() / clip.w;
@@ -539,6 +539,9 @@ fn draw_entities(game: &Game<'_>, batch: &mut HudBatch, cam: &NativeCamera, dist
 
 /// Draws both ESPs for this frame's HUD layer.
 pub fn draw(game: &Game<'_>, batch: &mut HudBatch) {
+    if !game.native_on(ID) {
+        return;
+    }
     let Some(cam) = game.native_camera() else {
         return;
     };
