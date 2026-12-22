@@ -861,6 +861,7 @@ pub fn settings(game: &Game<'_>) -> Vec<String> {
     let (page, lp) = page_state();
     match page {
         Page::Main => vec![
+            "搜索 ▸".into(),
             format!("实体透视：{}", onoff(flag(game, "esp.entity", true))),
             "── 实体列表（开关）▸".into(),
             format!("方块透视：{}", onoff(flag(game, "esp.block", false))),
@@ -940,12 +941,14 @@ pub fn settings(game: &Game<'_>) -> Vec<String> {
     }
 }
 
-fn open_list_screen(game: &mut Game<'_>, list: ListKind) {
+fn open_view_screen(game: &mut Game<'_>, view: View) {
     {
         let mut st = SCREEN_STATE.lock().unwrap_or_else(|e| e.into_inner());
-        st.list = list;
+        st.view = view;
         st.scroll = 0.0;
         st.drag = None;
+        st.focus = view == View::Search;
+        SEARCH_TYPING.store(st.focus, Ordering::Relaxed);
     }
     // A mod screen only opens over gameplay (`native_mod_screen_open`): close
     // Options first, and the pause menu it returns to when it was opened there.
@@ -964,27 +967,28 @@ pub fn click(game: &mut Game<'_>, button: usize) {
     let (page, lp) = page_state();
     match page {
         Page::Main => match button {
-            0 => {
+            0 => open_view_screen(game, View::Search),
+            1 => {
                 let on = flag(game, "esp.entity", true);
                 put(game, "esp.entity", !on);
             }
-            1 => open_list_screen(game, ListKind::Mobs),
-            2 => {
+            2 => open_view_screen(game, View::Mobs),
+            3 => {
                 let on = flag(game, "esp.block", false);
                 put(game, "esp.block", !on);
             }
-            3 => open_list_screen(game, ListKind::Blocks),
-            4 => {
+            4 => open_view_screen(game, View::Blocks),
+            5 => {
                 let next = next_distance(distance(game));
                 game.native_set_setting(ID, "distance", &next.to_string());
                 GEN.fetch_add(1, Ordering::Relaxed);
             }
-            5 => {
+            6 => {
                 let next = next_width(line_width(game));
                 game.native_set_setting(ID, "width", &format!("{next}"));
                 GEN.fetch_add(1, Ordering::Relaxed);
             }
-            6 => set_page(Page::Colours),
+            7 => set_page(Page::Colours),
             _ => {}
         },
         Page::Colours => {
@@ -1074,8 +1078,9 @@ pub fn click(game: &mut Game<'_>, button: usize) {
 }
 
 // ---------------------------------------------------------------------------
-// The list screen (native_mod_screen_open): one long scrollable list with a
-// switch per row and category headers, like Meteor's Select entities screen.
+// The list screen (native_mod_screen_open): category rows that fold open into
+// their items (each with a switch, the box on the right of a category turning
+// the whole category), a search tab with a text box, and a scrollbar.
 
 use horizon_client::mod_api::NativeScreenView;
 
@@ -1085,26 +1090,52 @@ enum ListKind {
     Blocks,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum View {
+    Mobs,
+    Blocks,
+    Search,
+}
+
 struct ScreenState {
-    list: ListKind,
+    view: View,
     scroll: f32,
     drag: Option<f32>,
+    /// One bit per category: set while that category is folded open.
+    expanded: u32,
+    /// The search box's text.
+    query: String,
+    /// The search box has the keyboard.
+    focus: bool,
 }
 
 static SCREEN_STATE: Mutex<ScreenState> = Mutex::new(ScreenState {
-    list: ListKind::Mobs,
+    view: View::Mobs,
     scroll: 0.0,
     drag: None,
+    expanded: 0,
+    query: String::new(),
+    focus: false,
 });
 static SCREEN_SIZE: Mutex<(f32, f32)> = Mutex::new((0.0, 0.0));
+/// Mirrors `ScreenState::focus` for the game's IME check, which reads it
+/// without taking the state's lock.
+static SEARCH_TYPING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 const PANEL_W: f32 = 300.0;
 const ROW_H: f32 = 12.0;
 const HEAD_H: f32 = 14.0;
 const TITLE_H: f32 = 18.0;
+const FIELD_H: f32 = 14.0;
+const SEARCH_MAX: usize = 48;
 
 enum Row {
-    Header(&'static str),
+    /// A category, closed until it is clicked; `all_on` is the switch at its right.
+    Category {
+        class: usize,
+        open: bool,
+        all_on: bool,
+    },
     Item {
         label: String,
         key: String,
@@ -1114,7 +1145,7 @@ enum Row {
 
 fn row_height(row: &Row) -> f32 {
     match row {
-        Row::Header(_) => HEAD_H,
+        Row::Category { .. } => HEAD_H,
         Row::Item { .. } => ROW_H,
     }
 }
@@ -1139,81 +1170,145 @@ fn block_label(name: &str) -> String {
     }
 }
 
-static ROWS_CACHE: Mutex<Option<(u64, ListKind, std::sync::Arc<Vec<Row>>)>> = Mutex::new(None);
+/// The list's items, grouped by category: (label, setting key, on).
+fn type_items(game: &Game<'_>, cfg: &Config, list: ListKind) -> Vec<Vec<(String, String, bool)>> {
+    let mut out: Vec<Vec<(String, String, bool)>> = (0..5).map(|_| Vec::new()).collect();
+    match list {
+        ListKind::Mobs => {
+            for (id, kind) in game.res.mob_types() {
+                let class = living_class(id, &kind.category);
+                out[class].push((
+                    mob_label(id),
+                    format!("mob.{id}"),
+                    !cfg.mob_off.contains(id.as_str()),
+                ));
+            }
+        }
+        ListKind::Blocks => {
+            for name in block_names(game) {
+                let class = block_class(&name);
+                out[class].push((
+                    block_label(&name),
+                    format!("blk.{name}"),
+                    !cfg.block_off.contains(name.as_str()),
+                ));
+            }
+        }
+    }
+    for items in &mut out {
+        items.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+    }
+    out
+}
 
-/// The list's rows, built once per setting change and list (the scroll redraws
-/// them every frame: building 1,800 block rows a frame is what made it stutter).
-fn cached_rows(game: &Game<'_>, cfg: &Config, list: ListKind) -> std::sync::Arc<Vec<Row>> {
+fn cat_label(view: View, class: usize) -> &'static str {
+    match view {
+        View::Mobs => LIVING_CATS.get(class).map_or("", |c| c.1),
+        View::Blocks => BLOCK_CATS.get(class).map_or("", |c| c.1),
+        View::Search => "",
+    }
+}
+
+static ROWS_CACHE: Mutex<Option<(u64, View, u32, String, std::sync::Arc<Vec<Row>>)>> =
+    Mutex::new(None);
+
+/// The screen's rows, built once per setting, view, fold and search change (the
+/// scroll redraws them every frame: building 1,800 block rows a frame is what
+/// made it stutter).
+fn cached_rows(
+    game: &Game<'_>,
+    cfg: &Config,
+    view: View,
+    expanded: u32,
+    query: &str,
+) -> std::sync::Arc<Vec<Row>> {
     let generation = GEN.load(Ordering::Relaxed);
     {
         let cache = ROWS_CACHE.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((g, l, rows)) = cache.as_ref() {
-            if *g == generation && *l == list {
+        if let Some((g, v, e, q, rows)) = cache.as_ref() {
+            if *g == generation && *v == view && *e == expanded && q.as_str() == query {
                 return rows.clone();
             }
         }
     }
-    let rows = std::sync::Arc::new(screen_rows(game, cfg, list));
+    let rows = std::sync::Arc::new(screen_rows(game, cfg, view, expanded, query));
     *ROWS_CACHE.lock().unwrap_or_else(|e| e.into_inner()) =
-        Some((generation, list, rows.clone()));
+        Some((generation, view, expanded, query.to_owned(), rows.clone()));
     rows
 }
 
-fn screen_rows(game: &Game<'_>, cfg: &Config, list: ListKind) -> Vec<Row> {
-    let mut rows = Vec::new();
-    match list {
-        ListKind::Mobs => {
-            let mut items: Vec<(usize, String, String, bool)> = Vec::new();
-            for (id, kind) in game.res.mob_types() {
-                let class = living_class(id, &kind.category);
-                items.push((
-                    class,
-                    mob_label(id),
-                    id.clone(),
-                    !cfg.mob_off.contains(id.as_str()),
-                ));
-            }
-            items.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
-            let mut current = usize::MAX;
-            for (class, label, id, on) in items {
-                if class != current {
-                    current = class;
-                    rows.push(Row::Header(LIVING_CATS[class].1));
+fn item_label(row: &Row) -> &str {
+    match row {
+        Row::Item { label, .. } => label,
+        Row::Category { .. } => "",
+    }
+}
+
+fn screen_rows(game: &Game<'_>, cfg: &Config, view: View, expanded: u32, query: &str) -> Vec<Row> {
+    match view {
+        View::Mobs | View::Blocks => {
+            let list = if view == View::Mobs {
+                ListKind::Mobs
+            } else {
+                ListKind::Blocks
+            };
+            let groups = type_items(game, cfg, list);
+            let mut rows = Vec::new();
+            for (class, items) in groups.iter().enumerate() {
+                if items.is_empty() {
+                    continue;
                 }
-                rows.push(Row::Item {
-                    label,
-                    key: format!("mob.{id}"),
-                    on,
+                let open = expanded & (1 << class) != 0;
+                let all_on = items.iter().all(|(_, _, on)| *on);
+                rows.push(Row::Category {
+                    class,
+                    open,
+                    all_on,
                 });
+                if open {
+                    for (label, key, on) in items {
+                        rows.push(Row::Item {
+                            label: label.clone(),
+                            key: key.clone(),
+                            on: *on,
+                        });
+                    }
+                }
             }
+            rows
         }
-        ListKind::Blocks => {
-            let mut items: Vec<(usize, String, String, bool)> = Vec::new();
+        View::Search => {
+            let needle = query.trim().to_lowercase();
+            if needle.is_empty() {
+                return Vec::new();
+            }
+            let mut rows = Vec::new();
             for name in block_names(game) {
-                let class = block_class(&name);
-                items.push((
-                    class,
-                    block_label(&name),
-                    name.clone(),
-                    !cfg.block_off.contains(name.as_str()),
-                ));
-            }
-            items.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
-            let mut current = usize::MAX;
-            for (class, label, name, on) in items {
-                if class != current {
-                    current = class;
-                    rows.push(Row::Header(BLOCK_CATS[class].1));
+                let label = block_label(&name);
+                let bare = name.strip_prefix("minecraft:").unwrap_or(&name);
+                if label.to_lowercase().contains(needle.as_str()) || bare.to_lowercase().contains(needle.as_str()) {
+                    rows.push(Row::Item {
+                        label: format!("方块 · {label}"),
+                        key: format!("blk.{name}"),
+                        on: !cfg.block_off.contains(name.as_str()),
+                    });
                 }
-                rows.push(Row::Item {
-                    label,
-                    key: format!("blk.{name}"),
-                    on,
-                });
             }
+            for (id, _) in game.res.mob_types() {
+                let label = mob_label(id);
+                let bare = id.strip_prefix("minecraft:").unwrap_or(id.as_str());
+                if label.to_lowercase().contains(needle.as_str()) || bare.to_lowercase().contains(needle.as_str()) {
+                    rows.push(Row::Item {
+                        label: format!("实体 · {label}"),
+                        key: format!("mob.{id}"),
+                        on: !cfg.mob_off.contains(id.as_str()),
+                    });
+                }
+            }
+            rows.sort_by(|a, b| item_label(a).cmp(item_label(b)));
+            rows
         }
     }
-    rows
 }
 
 struct Panel {
@@ -1240,17 +1335,35 @@ fn panel_for(w: f32, h: f32) -> Panel {
     }
 }
 
-/// The two tabs at the top right of the title bar: (rect, ListKind).
-fn tab_rects(p: &Panel) -> [([f32; 4], ListKind); 2] {
+/// The rows' area: the search view puts its text box above them.
+fn body_for(p: &Panel, view: View) -> (f32, f32) {
+    if view == View::Search {
+        (p.list_y + FIELD_H + 4.0, p.list_h - FIELD_H - 4.0)
+    } else {
+        (p.list_y, p.list_h)
+    }
+}
+
+fn field_rect(p: &Panel) -> [f32; 4] {
+    [p.x + 6.0, p.list_y, p.w - 62.0, FIELD_H]
+}
+
+/// The Clear button beside the search box.
+fn clear_rect(p: &Panel) -> [f32; 4] {
+    [p.x + p.w - 52.0, p.list_y, 44.0, FIELD_H]
+}
+
+/// The tabs at the top right of the title bar: (rect, view).
+fn tab_rects(p: &Panel) -> [([f32; 4], View); 3] {
     let tw = 44.0;
     let th = TITLE_H - 4.0;
-    [
+    let views = [View::Mobs, View::Blocks, View::Search];
+    std::array::from_fn(|i| {
         (
-            [p.x + p.w - 2.0 * tw - 6.0, p.y + 3.0, tw, th],
-            ListKind::Mobs,
-        ),
-        ([p.x + p.w - tw - 4.0, p.y + 3.0, tw, th], ListKind::Blocks),
-    ]
+            [p.x + p.w - (3 - i) as f32 * tw - 6.0, p.y + 3.0, tw, th],
+            views[i],
+        )
+    })
 }
 
 fn hit(rect: [f32; 4], at: [f32; 2]) -> bool {
@@ -1265,10 +1378,16 @@ fn in_our_screen(game: &Game<'_>, view: &NativeScreenView<'_>) -> bool {
 }
 
 /// (track x, track y, track h, thumb y, thumb h) of the scrollbar.
-fn scrollbar_geom(p: &Panel, total: f32, scroll: f32) -> (f32, f32, f32, f32, f32) {
+fn scrollbar_geom(
+    p: &Panel,
+    body_y: f32,
+    body_h: f32,
+    total: f32,
+    scroll: f32,
+) -> (f32, f32, f32, f32, f32) {
     let tx = p.x + p.w - 9.0;
-    let ty = p.list_y;
-    let th = p.list_h;
+    let ty = body_y;
+    let th = body_h;
     let frac = if total > th { th / total } else { 1.0 };
     let thumb_h = (th * frac).max(18.0).min(th);
     let max = (total - th).max(0.0);
@@ -1312,9 +1431,10 @@ pub fn screen_draw(game: &Game<'_>, batch: &mut HudBatch, view: &NativeScreenVie
     let mut slot = SCREEN_STATE.lock().unwrap_or_else(|e| e.into_inner());
     let st = &mut *slot;
     let p = panel_for(w, h);
-    let rows = cached_rows(game, &cfg, st.list);
+    let rows = cached_rows(game, &cfg, st.view, st.expanded, &st.query);
+    let (body_y, body_h) = body_for(&p, st.view);
     let total = total_height(&rows);
-    clamp_scroll(st, p.list_h, total);
+    clamp_scroll(st, body_h, total);
 
     // Dim the world behind, then the panel.
     game.native_fill(batch, [0.0, 0.0, w, h], 0x6600_0000);
@@ -1322,48 +1442,83 @@ pub fn screen_draw(game: &Game<'_>, batch: &mut HudBatch, view: &NativeScreenVie
     game.native_fill(batch, [p.x, p.y, p.w, 1.0], 0xFF80_80FF);
     game.native_fill(batch, [p.x, p.y + p.h - 1.0, p.w, 1.0], 0xFF80_80FF);
 
-    let title = match st.list {
-        ListKind::Mobs => "鹰眼 · 实体选择",
-        ListKind::Blocks => "鹰眼 · 方块选择",
+    let title = match st.view {
+        View::Mobs => "鹰眼 · 实体选择",
+        View::Blocks => "鹰眼 · 方块选择",
+        View::Search => "鹰眼 · 搜索",
     };
-    let title = fit_text(game, title, p.w - 100.0);
+    let title = fit_text(game, title, p.w - 150.0);
     game.native_text(batch, &title, [p.x + 6.0, p.y + 5.0], 0xFFFF_FFFF, true);
-    for (rect, kind) in tab_rects(&p) {
-        let active = st.list == kind;
-        game.native_fill(
-            batch,
-            rect,
-            if active { 0xFF40_60C0 } else { 0x8030_3030 },
-        );
-        let text = match kind {
-            ListKind::Mobs => "实体",
-            ListKind::Blocks => "方块",
+    for (rect, v) in tab_rects(&p) {
+        let active = st.view == v;
+        game.native_fill(batch, rect, if active { 0xFF40_60C0 } else { 0x8030_3030 });
+        let text = match v {
+            View::Mobs => "实体",
+            View::Blocks => "方块",
+            View::Search => "搜索",
         };
-        game.native_text(batch, text, [rect[0] + 8.0, rect[1] + 2.0], 0xFFFF_FFFF, true);
+        game.native_text(batch, text, [rect[0] + 7.0, rect[1] + 2.0], 0xFFFF_FFFF, true);
+    }
+
+    if st.view == View::Search {
+        let f = field_rect(&p);
+        game.native_fill(batch, f, 0xFF18_1818);
+        game.native_fill(batch, [f[0], f[1], f[2], 1.0], 0xFF60_60A0);
+        game.native_fill(batch, [f[0], f[1] + f[3] - 1.0, f[2], 1.0], 0xFF60_60A0);
+        game.native_fill(batch, [f[0], f[1], 1.0, f[3]], 0xFF60_60A0);
+        game.native_fill(batch, [f[0] + f[2] - 1.0, f[1], 1.0, f[3]], 0xFF60_60A0);
+        if st.query.is_empty() {
+            let hint = fit_text(game, "输入名称搜索方块或实体", f[2] - 8.0);
+            game.native_text(batch, &hint, [f[0] + 4.0, f[1] + 3.0], 0xFF80_8080, true);
+        } else {
+            let shown = fit_text(game, &st.query, f[2] - 10.0);
+            game.native_text(batch, &shown, [f[0] + 4.0, f[1] + 3.0], 0xFFFF_FFFF, true);
+            if st.focus {
+                let tw = game.native_text_width(&shown);
+                game.native_fill(batch, [f[0] + 5.0 + tw, f[1] + 3.0, 1.0, 8.0], 0xFFFF_FFFF);
+            }
+        }
+        let c = clear_rect(&p);
+        game.native_fill(batch, c, if st.query.is_empty() { 0xFF18_1818 } else { 0xFF40_4040 });
+        game.native_fill(batch, [c[0], c[1], c[2], 1.0], 0xFF60_60A0);
+        game.native_fill(batch, [c[0], c[1] + c[3] - 1.0, c[2], 1.0], 0xFF60_60A0);
+        game.native_fill(batch, [c[0], c[1], 1.0, c[3]], 0xFF60_60A0);
+        game.native_fill(batch, [c[0] + c[2] - 1.0, c[1], 1.0, c[3]], 0xFF60_60A0);
+        let clear = "清空";
+        let cw = game.native_text_width(clear);
+        game.native_text(
+            batch,
+            clear,
+            [c[0] + (c[2] - cw) * 0.5, c[1] + 3.0],
+            if st.query.is_empty() { 0xFF70_7070 } else { 0xFFFF_FFFF },
+            true,
+        );
     }
 
     let mouse = view.mouse;
-    let mut y = p.list_y - st.scroll;
-    for (idx, row) in rows.iter().enumerate() {
+    let mut y = body_y - st.scroll;
+    for row in rows.iter() {
         let rh = row_height(row);
-        if y + rh > p.list_y && y < p.list_y + p.list_h {
+        if y + rh > body_y && y < body_y + body_h {
             match row {
-                Row::Header(text) => {
-                    game.native_fill(
-                        batch,
-                        [p.x + 6.0, y + HEAD_H * 0.5, p.w - 28.0, 1.0],
-                        0xFF60_6060,
+                Row::Category {
+                    class,
+                    open,
+                    all_on,
+                } => {
+                    let rect = [p.x + 2.0, y, p.w - 16.0, rh];
+                    if hit(rect, mouse) {
+                        game.native_fill(batch, rect, 0x30FF_FFFF);
+                    }
+                    let name = format!(
+                        "{} {}",
+                        if *open { "▾" } else { "▸" },
+                        cat_label(st.view, *class)
                     );
-                    let label = fit_text(game, text, p.w - 48.0);
+                    let label = fit_text(game, &name, p.w - 48.0);
                     game.native_text(batch, &label, [p.x + 8.0, y + 2.0], 0xFFFF_FF80, true);
-                    // The section's master switch: filled when its whole section is on.
-                    let all_on = rows
-                        .iter()
-                        .skip(idx + 1)
-                        .take_while(|r| matches!(r, Row::Item { .. }))
-                        .all(|r| matches!(r, Row::Item { on: true, .. }));
                     let bx = p.x + p.w - 22.0;
-                    if all_on {
+                    if *all_on {
                         game.native_fill(batch, [bx, y + 2.0, 8.0, 8.0], 0xFFFF_FF60);
                     } else {
                         game.native_fill(batch, [bx, y + 2.0, 8.0, 1.0], 0xFFFF_FF60);
@@ -1395,13 +1550,22 @@ pub fn screen_draw(game: &Game<'_>, batch: &mut HudBatch, view: &NativeScreenVie
     }
 
     // The scrollbar: track and thumb.
-    let (tx, ty, th, thumb_y, thumb_h) = scrollbar_geom(&p, total, st.scroll);
+    let (tx, ty, th, thumb_y, thumb_h) = scrollbar_geom(&p, body_y, body_h, total, st.scroll);
     game.native_fill(batch, [tx, ty, 4.0, th], 0x6040_4040);
     game.native_fill(batch, [tx, thumb_y, 4.0, thumb_h], 0xFFB0_B0B0);
 
-    let hint = "点一行开关 · 右侧滑块拖动滚动 · Esc 关闭";
+    let hint = match st.view {
+        View::Search => "点输入框打字 · 搜到后点一行开关 · 点标签换页 · Esc 关闭",
+        _ => "点类别展开/收起 · 黄色框整类开关 · 点标签换页 · Esc 关闭",
+    };
     let hint = fit_text(game, hint, w - 12.0);
     game.native_text(batch, &hint, [p.x + 6.0, p.y + p.h + 4.0], 0xFFC0_C0C0, true);
+}
+
+enum Act {
+    Toggle(String, bool),
+    Section(ListKind, usize),
+    Fold(usize),
 }
 
 pub fn screen_pressed(game: &Game<'_>, view: &NativeScreenView<'_>, button: i32) {
@@ -1415,66 +1579,104 @@ pub fn screen_pressed(game: &Game<'_>, view: &NativeScreenView<'_>, button: i32)
     let cfg = config(game);
     let p = panel_for(w, h);
     let mouse = view.mouse;
-    for (rect, kind) in tab_rects(&p) {
+    for (rect, v) in tab_rects(&p) {
         if hit(rect, mouse) {
             let mut st = SCREEN_STATE.lock().unwrap_or_else(|e| e.into_inner());
-            st.list = kind;
+            st.view = v;
             st.scroll = 0.0;
+            st.focus = v == View::Search;
+            SEARCH_TYPING.store(st.focus, Ordering::Relaxed);
             return;
         }
     }
     let mut slot = SCREEN_STATE.lock().unwrap_or_else(|e| e.into_inner());
     let st = &mut *slot;
-    let rows = cached_rows(game, &cfg, st.list);
+    if st.view == View::Search && hit(field_rect(&p), mouse) {
+        if !st.focus {
+            st.focus = true;
+            SEARCH_TYPING.store(true, Ordering::Relaxed);
+        }
+        return;
+    }
+    if st.view == View::Search && hit(clear_rect(&p), mouse) {
+        st.query.clear();
+        st.scroll = 0.0;
+        return;
+    }
+    let (body_y, body_h) = body_for(&p, st.view);
+    let rows = cached_rows(game, &cfg, st.view, st.expanded, &st.query);
     let total = total_height(&rows);
-    clamp_scroll(st, p.list_h, total);
-    let (tx, ty, th, thumb_y, thumb_h) = scrollbar_geom(&p, total, st.scroll);
+    clamp_scroll(st, body_h, total);
+    let (tx, ty, th, thumb_y, thumb_h) = scrollbar_geom(&p, body_y, body_h, total, st.scroll);
     if mouse[0] >= tx - 4.0 && mouse[0] <= tx + 8.0 && mouse[1] >= ty && mouse[1] <= ty + th {
         if mouse[1] >= thumb_y && mouse[1] <= thumb_y + thumb_h {
             st.drag = Some(mouse[1] - thumb_y);
         }
         return;
     }
-    let mut y = p.list_y - st.scroll;
-    let mut toggle: Option<(String, bool)> = None;
-    let mut section: Option<usize> = None;
+    let mut y = body_y - st.scroll;
+    let mut clicked: Option<(usize, f32)> = None;
     for (idx, row) in rows.iter().enumerate() {
         let rh = row_height(row);
-        if y + rh > p.list_y
-            && y < p.list_y + p.list_h
+        if y + rh > body_y
+            && y < body_y + body_h
             && mouse[0] >= p.x
             && mouse[0] <= p.x + p.w
             && mouse[1] >= y
             && mouse[1] < y + rh
         {
-            match row {
-                Row::Item { key, on, .. } => toggle = Some((key.clone(), !*on)),
-                Row::Header(_) => section = Some(idx),
-            }
+            clicked = Some((idx, y));
         }
         y += rh;
     }
-    let section_keys: Vec<(String, bool)> = match section {
-        Some(idx) => rows
-            .iter()
-            .skip(idx + 1)
-            .take_while(|r| matches!(r, Row::Item { .. }))
-            .filter_map(|r| match r {
-                Row::Item { key, on, .. } => Some((key.clone(), *on)),
-                _ => None,
-            })
-            .collect(),
-        None => Vec::new(),
-    };
-    drop(slot);
-    if let Some((key, on)) = toggle {
-        put(game, &key, on);
-    } else if !section_keys.is_empty() {
-        // The section's master switch: all on when any is off, else all off.
-        let all_on = section_keys.iter().all(|(_, on)| *on);
-        for (key, _) in section_keys {
-            put(game, &key, !all_on);
+    let mut act: Option<Act> = None;
+    if let Some((idx, row_y)) = clicked {
+        match &rows[idx] {
+            Row::Item { key, on, .. } => act = Some(Act::Toggle(key.clone(), !*on)),
+            Row::Category { class, .. } => {
+                // The box at the right is the category's own switch; the
+                // rest of the row folds it open or shut.
+                let bx = p.x + p.w - 22.0;
+                if mouse[0] >= bx - 2.0
+                    && mouse[0] <= bx + 10.0
+                    && mouse[1] >= row_y + 2.0
+                    && mouse[1] <= row_y + 10.0
+                {
+                    let list = if st.view == View::Mobs {
+                        ListKind::Mobs
+                    } else {
+                        ListKind::Blocks
+                    };
+                    act = Some(Act::Section(list, *class));
+                } else {
+                    act = Some(Act::Fold(*class));
+                }
+            }
         }
+    }
+    drop(slot);
+    match act {
+        Some(Act::Toggle(key, on)) => put(game, &key, on),
+        Some(Act::Section(list, class)) => {
+            let groups = type_items(game, &cfg, list);
+            if let Some(items) = groups.get(class) {
+                // The category's switch: all on when any is off, else all off.
+                let all_on = items.iter().all(|(_, _, on)| *on);
+                for (_, key, _) in items {
+                    put(game, key, !all_on);
+                }
+            }
+        }
+        Some(Act::Fold(class)) => {
+            let mut st = SCREEN_STATE.lock().unwrap_or_else(|e| e.into_inner());
+            let bit = 1u32 << class;
+            if st.expanded & bit != 0 {
+                st.expanded &= !bit;
+            } else {
+                st.expanded |= bit;
+            }
+        }
+        None => {}
     }
 }
 
@@ -1505,12 +1707,13 @@ pub fn screen_dragged(
         return;
     };
     let p = panel_for(w, h);
-    let rows = cached_rows(game, &cfg, st.list);
+    let (body_y, body_h) = body_for(&p, st.view);
+    let rows = cached_rows(game, &cfg, st.view, st.expanded, &st.query);
     let total = total_height(&rows);
-    let (_tx, _ty, th, _thumb_y, thumb_h) = scrollbar_geom(&p, total, st.scroll);
+    let (_tx, _ty, th, _thumb_y, thumb_h) = scrollbar_geom(&p, body_y, body_h, total, st.scroll);
     let travel = (th - thumb_h).max(1.0);
-    let f = ((view.mouse[1] - grab - p.list_y) / travel).clamp(0.0, 1.0);
-    st.scroll = f * (total - p.list_h).max(0.0);
+    let f = ((view.mouse[1] - grab - body_y) / travel).clamp(0.0, 1.0);
+    st.scroll = f * (total - body_h).max(0.0);
 }
 
 pub fn screen_scrolled(game: &Game<'_>, view: &NativeScreenView<'_>, scroll: [f64; 2]) {
@@ -1519,4 +1722,56 @@ pub fn screen_scrolled(game: &Game<'_>, view: &NativeScreenView<'_>, scroll: [f6
     }
     let mut st = SCREEN_STATE.lock().unwrap_or_else(|e| e.into_inner());
     st.scroll -= scroll[1] as f32 * ROW_H * 3.0;
+}
+
+/// Whether the search box has the keyboard: the game opens the input method
+/// while this is true (`text_field_focused`).
+pub fn typing() -> bool {
+    SEARCH_TYPING.load(Ordering::Relaxed)
+}
+
+/// A typed character: goes into the search box while it has the focus.
+pub fn screen_char(game: &Game<'_>, view: &NativeScreenView<'_>, c: char) {
+    if !in_our_screen(game, view) {
+        return;
+    }
+    let mut st = SCREEN_STATE.lock().unwrap_or_else(|e| e.into_inner());
+    if st.view != View::Search || !st.focus || c.is_control() {
+        return;
+    }
+    if st.query.chars().count() < SEARCH_MAX {
+        st.query.push(c);
+        st.scroll = 0.0;
+    }
+}
+
+/// A key: backspace edits the search box, Enter puts the keyboard away. Both
+/// are consumed; Escape and the rest stay the game's (it closes the screen).
+pub fn screen_key(
+    game: &Game<'_>,
+    view: &NativeScreenView<'_>,
+    key: &str,
+    _repeat: bool,
+    canceled: &mut bool,
+) {
+    if !in_our_screen(game, view) {
+        return;
+    }
+    let mut st = SCREEN_STATE.lock().unwrap_or_else(|e| e.into_inner());
+    if st.view != View::Search || !st.focus {
+        return;
+    }
+    match key {
+        "key.keyboard.backspace" => {
+            st.query.pop();
+            st.scroll = 0.0;
+            *canceled = true;
+        }
+        "key.keyboard.enter" | "key.keyboard.keypad.enter" => {
+            st.focus = false;
+            SEARCH_TYPING.store(false, Ordering::Relaxed);
+            *canceled = true;
+        }
+        _ => {}
+    }
 }

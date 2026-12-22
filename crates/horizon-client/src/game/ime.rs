@@ -29,8 +29,15 @@ impl Game<'_> {
         }
         match self.screen {
             Screen::Chat | Screen::CommandBlock | Screen::Social => true,
-            // The voice chat menu's group name and password fields.
-            Screen::Mod if self.vc_typing() => true,
+            // The voice chat menu's group name and password fields, and
+            // hawkeye's search box.
+            Screen::Mod
+                if self.vc_typing()
+                    || (self.native_mod_screen() == Some(super::hawkeye::ID)
+                        && super::hawkeye::typing()) =>
+            {
+                true
+            }
             Screen::DebugOptions => self
                 .debug_options
                 .as_ref()
