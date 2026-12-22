@@ -1301,6 +1301,23 @@ fn clamp_scroll(st: &mut ScreenState, view_h: f32, total: f32) {
     st.scroll = st.scroll.clamp(0.0, max);
 }
 
+/// `text`, cut with `…` when wider than `max_w` GUI pixels: no row runs into its switch.
+fn fit_text(game: &Game<'_>, text: &str, max_w: f32) -> String {
+    if game.native_text_width(text) <= max_w {
+        return text.to_owned();
+    }
+    let mut chars: Vec<char> = text.chars().collect();
+    while !chars.is_empty() {
+        chars.pop();
+        let mut s: String = chars.iter().collect();
+        s.push('…');
+        if game.native_text_width(&s) <= max_w {
+            return s;
+        }
+    }
+    "…".to_owned()
+}
+
 pub fn screen_draw(game: &Game<'_>, batch: &mut HudBatch, view: &NativeScreenView<'_>) {
     if !in_our_screen(game, view) {
         return;
@@ -1325,7 +1342,8 @@ pub fn screen_draw(game: &Game<'_>, batch: &mut HudBatch, view: &NativeScreenVie
         ListKind::Mobs => "鹰眼 · 实体选择",
         ListKind::Blocks => "鹰眼 · 方块选择",
     };
-    game.native_text(batch, title, [p.x + 6.0, p.y + 5.0], 0xFFFF_FFFF, true);
+    let title = fit_text(game, title, p.w - 100.0);
+    game.native_text(batch, &title, [p.x + 6.0, p.y + 5.0], 0xFFFF_FFFF, true);
     for (rect, kind) in tab_rects(&p) {
         let active = st.list == kind;
         game.native_fill(
@@ -1352,7 +1370,8 @@ pub fn screen_draw(game: &Game<'_>, batch: &mut HudBatch, view: &NativeScreenVie
                         [p.x + 6.0, y + HEAD_H * 0.5, p.w - 28.0, 1.0],
                         0xFF60_6060,
                     );
-                    game.native_text(batch, text, [p.x + 8.0, y + 2.0], 0xFFFF_FF80, true);
+                    let label = fit_text(game, text, p.w - 48.0);
+                    game.native_text(batch, &label, [p.x + 8.0, y + 2.0], 0xFFFF_FF80, true);
                     // The section's master switch: filled when its whole section is on.
                     let all_on = rows
                         .iter()
@@ -1374,7 +1393,8 @@ pub fn screen_draw(game: &Game<'_>, batch: &mut HudBatch, view: &NativeScreenVie
                     if hit(rect, mouse) {
                         game.native_fill(batch, rect, 0x30FF_FFFF);
                     }
-                    game.native_text(batch, label, [p.x + 8.0, y + 2.0], 0xFFFF_FFFF, true);
+                    let label = fit_text(game, label, p.w - 46.0);
+                    game.native_text(batch, &label, [p.x + 8.0, y + 2.0], 0xFFFF_FFFF, true);
                     let bx = p.x + p.w - 22.0;
                     if *on {
                         game.native_fill(batch, [bx, y + 2.0, 8.0, 8.0], 0xFF40_C040);
@@ -1396,7 +1416,8 @@ pub fn screen_draw(game: &Game<'_>, batch: &mut HudBatch, view: &NativeScreenVie
     game.native_fill(batch, [tx, thumb_y, 4.0, thumb_h], 0xFFB0_B0B0);
 
     let hint = "点一行开关 · 右侧滑块拖动滚动 · Esc 关闭";
-    game.native_text(batch, hint, [p.x + 6.0, p.y + p.h + 4.0], 0xFFC0_C0C0, true);
+    let hint = fit_text(game, hint, w - 12.0);
+    game.native_text(batch, &hint, [p.x + 6.0, p.y + p.h + 4.0], 0xFFC0_C0C0, true);
 }
 
 pub fn screen_pressed(game: &Game<'_>, view: &NativeScreenView<'_>, button: i32) {
