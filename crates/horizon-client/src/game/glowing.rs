@@ -30,12 +30,15 @@ impl Game<'_> {
     /// `Minecraft.shouldEntityAppearGlowing` of a mob or another player, with its outline
     /// colour (`getTeamColor`; another player's team goes by name).
     pub(super) fn mob_outline(&self, m: &Mob) -> Option<u32> {
-        if !m.is_currently_glowing() {
-            return None;
-        }
-        // hawkeye's entity ESP colours the silhouettes of the mobs it covers.
+        // hawkeye's entity ESP: the mobs it covers, in its category colour. Asked
+        // every frame (not marked by a tick): the settings screen pauses a
+        // single-player world, and the outline has to follow its switch at once
+        // instead of staying in the team colour.
         if let Some(colour) = super::hawkeye::glow_colour(self, m) {
             return Some(colour);
+        }
+        if !m.is_currently_glowing() {
+            return None;
         }
         let team = if &*m.kind.id == "minecraft:player" {
             let names = self.remote_player_names();

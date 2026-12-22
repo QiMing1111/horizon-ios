@@ -741,7 +741,11 @@ pub fn glow_colour(game: &Game<'_>, mob: &Mob) -> Option<u32> {
     }
     let id = mob.kind.id.as_str();
     let class = living_class(id, &mob.kind.category);
-    (cfg.living[class] && !cfg.mob_off.contains(id)).then(|| cfg.living_colors[class])
+    // The player is the one living category with a switch of its own
+    // (`cat.player`); the others go by their per-type switches, which the
+    // list's category rows turn all on or all off.
+    let category_on = class != 0 || cfg.living[0];
+    (category_on && !cfg.mob_off.contains(id)).then(|| cfg.living_colors[class])
 }
 
 /// The outline colour of a non-living entity the entity ESP covers, for the engine's
@@ -764,49 +768,10 @@ pub fn nonliving_colour(game: &Game<'_>, id: u32) -> Option<u32> {
     None
 }
 
-static MARKED: Mutex<Option<std::collections::HashSet<u32>>> = Mutex::new(None);
-
-/// Once a tick: turns the engine's glowing flag on for the living entities the entity
-/// ESP covers (so its outline pass draws their silhouettes) and off again for the ones
-/// it stops covering. Only ids we set are cleared, so a real glow effect stays.
-pub fn tick(game: &mut Game<'_>) {
-    let cfg = config(game);
-    let on = game.native_on(ID) && cfg.entity_on;
-    let mut slot = MARKED.lock().unwrap_or_else(|e| e.into_inner());
-    let marked = slot.get_or_insert_with(std::collections::HashSet::new);
-    if !on {
-        if !marked.is_empty() {
-            for mob in game.mobs.iter_mut() {
-                if marked.remove(&mob.id) {
-                    mob.glowing = false;
-                }
-            }
-            marked.clear();
-        }
-        return;
-    }
-    let mut wanted: std::collections::HashSet<u32> = std::collections::HashSet::new();
-    for mob in game.mobs.iter() {
-        if mob.removed || mob.death_time > 0 {
-            continue;
-        }
-        let id = mob.kind.id.as_str();
-        let class = living_class(id, &mob.kind.category);
-        if cfg.living[class] && !cfg.mob_off.contains(id) {
-            wanted.insert(mob.id);
-        }
-    }
-    for mob in game.mobs.iter_mut() {
-        if wanted.contains(&mob.id) {
-            if marked.insert(mob.id) {
-                mob.glowing = true;
-            }
-        } else if marked.remove(&mob.id) {
-            mob.glowing = false;
-        }
-    }
-    marked.retain(|id| wanted.contains(id));
-}
+/// Once a tick. The entity outlines no longer set a mob's `glowing` field: the
+/// engine asks `glow_colour` for every mob each frame (`glowing.rs`), so the
+/// switches act at once, even while a screen pauses the world and no tick runs.
+pub fn tick(_game: &mut Game<'_>) {}
 
 /// Draws both ESPs for this frame's HUD layer.
 pub fn draw(game: &Game<'_>, batch: &mut HudBatch) {
