@@ -116,7 +116,7 @@ fn line_width(game: &Game<'_>) -> f32 {
     game.native_setting(ID, "width")
         .and_then(|v| v.trim().parse::<f32>().ok())
         .unwrap_or(3.0)
-        .clamp(0.5, 32.0)
+        .clamp(1.0, 32.0)
 }
 
 fn next_width(w: f32) -> f32 {
@@ -278,9 +278,9 @@ fn config(game: &Game<'_>) -> std::sync::Arc<Config> {
         }
     }
     let cfg = std::sync::Arc::new(load_config(game));
-    // A thin line setting (2 screen pixels or less) also leaves the engine's
-    // glowing outline as the bare one-pixel sobel edge instead of the glow.
-    horizon_client::gfx::set_entity_outline_blur(cfg.width > 2.0);
+    // The glowing outline takes its width from the same setting, so mobs and
+    // the wireframes stay the same thickness at every step.
+    horizon_client::gfx::set_entity_outline_width(cfg.width);
     *CONFIG.lock().unwrap_or_else(|e| e.into_inner()) = Some((generation, cfg.clone()));
     cfg
 }
@@ -540,8 +540,10 @@ fn draw_box(
     let [a, r, g, b] = colour.to_be_bytes();
     let color = horizon_client::hud::rgba(r, g, b, a);
     let atlas = &game.gui.atlas;
-    // The setting is in screen pixels; the quads are in GUI pixels.
-    let t = (width / batch.scale.max(1.0)).max(0.3);
+    // The setting is in screen pixels; the quads are in GUI pixels. No floor
+    // beyond one screen pixel, so the line is as thin as the setting says.
+    let scale = batch.scale.max(1.0);
+    let t = width.max(1.0) / scale;
     for &(i, j) in &CUBE_EDGES {
         let quad = line_quad(pts[usize::from(i)], pts[usize::from(j)], t);
         batch.fill_quad(atlas, quad, color);
@@ -860,11 +862,8 @@ pub fn settings(game: &Game<'_>) -> Vec<String> {
     match page {
         Page::Main => vec![
             format!("实体透视：{}", onoff(flag(game, "esp.entity", true))),
-            "── 生物类别 ▸".into(),
-            "── 其他实体类别 ▸".into(),
             "── 实体列表（开关）▸".into(),
             format!("方块透视：{}", onoff(flag(game, "esp.block", false))),
-            "── 方块类别 ▸".into(),
             "── 方块列表（开关）▸".into(),
             format!("渲染距离：{} 区块", distance(game)),
             format!("线条粗细：{} px", line_width(game)),
@@ -969,26 +968,23 @@ pub fn click(game: &mut Game<'_>, button: usize) {
                 let on = flag(game, "esp.entity", true);
                 put(game, "esp.entity", !on);
             }
-            1 => set_page(Page::Living),
-            2 => set_page(Page::NonLiving),
-            3 => open_list_screen(game, ListKind::Mobs),
-            4 => {
+            1 => open_list_screen(game, ListKind::Mobs),
+            2 => {
                 let on = flag(game, "esp.block", false);
                 put(game, "esp.block", !on);
             }
-            5 => set_page(Page::BlockCat),
-            6 => open_list_screen(game, ListKind::Blocks),
-            7 => {
+            3 => open_list_screen(game, ListKind::Blocks),
+            4 => {
                 let next = next_distance(distance(game));
                 game.native_set_setting(ID, "distance", &next.to_string());
                 GEN.fetch_add(1, Ordering::Relaxed);
             }
-            8 => {
+            5 => {
                 let next = next_width(line_width(game));
                 game.native_set_setting(ID, "width", &format!("{next}"));
                 GEN.fetch_add(1, Ordering::Relaxed);
             }
-            9 => set_page(Page::Colours),
+            6 => set_page(Page::Colours),
             _ => {}
         },
         Page::Colours => {

@@ -2,6 +2,8 @@
 // the glowing entities, then RenderTarget.blitAndBlendToTexture onto the frame.
 @group(0) @binding(0) var source: texture_2d<f32>;
 @group(0) @binding(1) var source_sampler: sampler;
+// x: the sobel's sampling radius in texels (half the outline's width in pixels).
+@group(0) @binding(2) var<uniform> outline: vec4<f32>;
 
 struct PostOut {
     @builtin(position) clip: vec4<f32>,
@@ -24,7 +26,7 @@ fn tap(uv: vec2<f32>) -> vec4<f32> {
 // entity_sobel.fsh: alpha marks where coverage changes, the colour is the mean of the
 // covered texels around.
 @fragment fn fs_sobel(in: PostOut) -> @location(0) vec4<f32> {
-    let texel = 1.0 / vec2<f32>(textureDimensions(source));
+    let texel = 1.0 / vec2<f32>(textureDimensions(source)) * outline.x;
     let center = tap(in.uv);
     let left = tap(in.uv - vec2(texel.x, 0.0));
     let right = tap(in.uv + vec2(texel.x, 0.0));
@@ -32,9 +34,13 @@ fn tap(uv: vec2<f32>) -> vec4<f32> {
     let down = tap(in.uv + vec2(0.0, texel.y));
     let total = clamp(abs(center.a - left.a) + abs(center.a - right.a)
         + abs(center.a - up.a) + abs(center.a - down.a), 0.0, 1.0);
-    let color = center.rgb * center.a + left.rgb * left.a + right.rgb * right.a
+    let covered = center.rgb * center.a + left.rgb * left.a + right.rgb * right.a
         + up.rgb * up.a + down.rgb * down.a;
-    return vec4(color * 0.2, total);
+    // The mean of the covered taps (not 0.2 of their sum): the outer half of the
+    // band has only one covered tap, and 0.2 of the colour left it dimmer than
+    // the wireframe lines it now has to match.
+    let weight = max(center.a + left.a + right.a + up.a + down.a, 1.0);
+    return vec4(covered / weight, total);
 }
 
 // entity_outline_box_blur.fsh at Radius 2: bilinear taps at -1.5 and 0.5 texels and half

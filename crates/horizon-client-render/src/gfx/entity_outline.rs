@@ -4,11 +4,18 @@
 //! `entity_outline_box_blur` across and up), and `LevelRenderer.blitEntityOutline` onto
 //! the frame after the hand.
 use super::Vertex;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU32, Ordering};
 
-/// Whether the sobel outline is widened by the two blur passes (the thick glow),
-/// or blitted as the bare one-pixel outline (`set_entity_outline_blur`).
-pub(super) static OUTLINE_BLUR: AtomicBool = AtomicBool::new(true);
+/// The glowing outline's thickness in screen pixels (`set_entity_outline_width`).
+/// The sobel pass samples the silhouette ±half of it, so the edge band it finds
+/// comes out that many pixels wide — the same width hawkeye's wireframe lines
+/// get from the setting. 2.0 keeps vanilla's two-pixel edge.
+pub(super) static OUTLINE_WIDTH: AtomicU32 = AtomicU32::new(2.0f32.to_bits());
+
+/// The radius in texels the sobel pass should sample at.
+pub(super) fn sobel_radius() -> f32 {
+    (f32::from_bits(OUTLINE_WIDTH.load(Ordering::Relaxed)) * 0.5).clamp(0.25, 16.0)
+}
 
 /// `entityOutlineTarget`'s `GpuFormat.RGBA8_UNORM`.
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
@@ -33,6 +40,8 @@ pub(super) struct EntityOutline {
     bilinear: wgpu::Sampler,
     vertices: wgpu::Buffer,
     capacity: u64,
+    /// The sobel pass's radius (screen pixels / 2), bound at @binding(2).
+    radius: wgpu::Buffer,
     quads: u32,
     /// The silhouettes posed on the GPU: first vertex in the entity buffer, quads.
     posed: (u32, u32),
@@ -95,6 +104,16 @@ impl EntityOutline {
                     binding: 1,
                     visibility: wgpu::ShaderStages::FRAGMENT,
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
                     count: None,
                 },
             ],
@@ -165,6 +184,12 @@ impl EntityOutline {
             bilinear: sampler("Entity outline bilinear", wgpu::FilterMode::Linear),
             vertices: Self::vertex_buffer(device, 256),
             capacity: 256,
+            radius: device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("Entity outline radius"),
+                size: 16,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }),
             quads: 0,
             posed: (0, 0),
             targets: None,
@@ -213,6 +238,8 @@ impl EntityOutline {
                 bytemuck::cast_slice(silhouettes),
             );
         }
+        let radius = [sobel_radius(), 0.0, 0.0, 0.0];
+        uploads.buffer(encoder, &self.radius, 0, bytemuck::bytes_of(&radius));
         if self.targets.as_ref().is_some_and(|t| t.size == size) {
             return;
         }
@@ -250,11 +277,15 @@ impl EntityOutline {
                         binding: 1,
                         resource: wgpu::BindingResource::Sampler(sampler),
                     },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: self.radius.as_entire_binding(),
+                    },
                 ],
             })
         };
         let groups = [
-            group(&outline, &self.nearest),
+            group(&outline, &self.bilinear),
             group(&swap, &self.bilinear),
             group(&outline, &self.bilinear),
             group(&swap, &self.nearest),
@@ -314,11 +345,11 @@ impl EntityOutline {
             ("Entity outline blur up", &t.swap, clear),
             ("Entity outline blit", frame, wgpu::LoadOp::Load),
         ];
-        let blur = OUTLINE_BLUR.load(Ordering::Relaxed);
         for (i, (label, view, load)) in steps.into_iter().enumerate() {
-            // The two blur passes spread the sobel line into the glow: off leaves
-            // the one-pixel outline in `swap`, which the blit reads as it is.
-            if matches!(i, 1 | 2) && !blur {
+            // The two blur passes spread the sobel line into a glow; the sobel
+            // already widens its own band to the hawkeye line width, so the
+            // outline goes straight to the blit (which reads `swap`).
+            if matches!(i, 1 | 2) {
                 continue;
             }
             let mut pass = begin(encoder, label, view, load, timing.as_deref_mut());
