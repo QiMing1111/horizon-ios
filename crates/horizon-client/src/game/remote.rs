@@ -454,7 +454,10 @@ pub(super) enum ServicesKeys {
 /// The signed-in account's `/minecraft/profile` fetch after joining.
 enum OwnProfile {
     Idle,
-    Fetching(std::sync::mpsc::Receiver<Option<horizon_client::skins::Textures>>),
+    /// Being fetched; the count is how many tries failed before.
+    Fetching(std::sync::mpsc::Receiver<Option<horizon_client::skins::Textures>>, u8),
+    /// The fetch failed (the network may not be up yet): try again at this time.
+    Retry { at: std::time::Instant, tries: u8 },
     Done(Option<horizon_client::skins::Textures>),
 }
 
@@ -5157,27 +5160,63 @@ impl Game<'_> {
         let Some(r) = self.remote.as_mut() else {
             return;
         };
-        match &mut r.own_profile {
+        let fetch = |auth: std::sync::Arc<horizon_client::auth::AuthSession>| {
+            let (send, recv) = std::sync::mpsc::channel();
+            let _ = std::thread::Builder::new()
+                .name("Own profile".into())
+                .spawn(move || {
+                    let _ = send.send(horizon_client::auth::own_textures(auth.as_ref()));
+                });
+            recv
+        };
+        let mut next: Option<OwnProfile> = None;
+        match &r.own_profile {
             OwnProfile::Idle => {
-                let Some(auth) = auth else {
-                    r.own_profile = OwnProfile::Done(None);
-                    return;
-                };
-                let (send, recv) = std::sync::mpsc::channel();
-                std::thread::Builder::new()
-                    .name("Own profile".into())
-                    .spawn(move || {
-                        let _ = send.send(horizon_client::auth::own_textures(auth.as_ref()));
-                    })
-                    .ok();
-                r.own_profile = OwnProfile::Fetching(recv);
+                next = Some(match &auth {
+                    Some(auth) => OwnProfile::Fetching(fetch(auth.clone()), 0),
+                    None => OwnProfile::Done(None),
+                });
             }
-            OwnProfile::Fetching(recv) => {
+            OwnProfile::Fetching(recv, tries) => {
                 if let Ok(own) = recv.try_recv() {
-                    r.own_profile = OwnProfile::Done(own);
+                    next = Some(match own {
+                        Some(textures) => {
+                            log::info!(
+                                "Horizon: account profile: skin {}, cape {}",
+                                textures.skin.is_some(),
+                                textures.cape.is_some()
+                            );
+                            OwnProfile::Done(Some(textures))
+                        }
+                        None if *tries >= 6 => {
+                            log::warn!(
+                                "Horizon: the account profile could not be fetched; the player has no skin this session"
+                            );
+                            OwnProfile::Done(None)
+                        }
+                        None => {
+                            log::warn!("Horizon: the account profile could not be fetched; retrying");
+                            OwnProfile::Retry {
+                                at: std::time::Instant::now()
+                                    + std::time::Duration::from_secs(2u64 << (*tries).min(5)),
+                                tries: *tries + 1,
+                            }
+                        }
+                    });
+                }
+            }
+            OwnProfile::Retry { at, tries } => {
+                if std::time::Instant::now() >= *at {
+                    next = Some(match &auth {
+                        Some(auth) => OwnProfile::Fetching(fetch(auth.clone()), *tries),
+                        None => OwnProfile::Done(None),
+                    });
                 }
             }
             OwnProfile::Done(_) => {}
+        }
+        if let Some(state) = next {
+            r.own_profile = state;
         }
     }
     /// `PlayerInfo.getSkin` for every player entity, including NPCs that are

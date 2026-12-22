@@ -1262,16 +1262,58 @@ fn draw_launcher(atlas: &HudAtlas, batch: &mut HudBatch, w: f32, h: f32) {
     // Account block.
     batch.fill(atlas, x, y, 24.0, 30.0, rgba(54, 60, 72, 245));
     l_text_center(batch, atlas, "人", x + 12.0, y + 10.0, white);
-    let acct = ft("Offline account / offline mode", "离线账号 / 离线模式", "Офлайн-аккаунт / офлайн-режим", "オフラインアカウント / オフラインモード");
+    // The account the game was started with (`auth::current()`): the
+    // signed-in Microsoft account, or offline. Was a fixed label before.
+    let signed = crate::auth::current();
+    let acct = match &signed {
+        Some(session) => format!(
+            "{} · {}",
+            session.name,
+            ft(
+                "Microsoft account",
+                "微软账号",
+                "Аккаунт Microsoft",
+                "Microsoft アカウント"
+            )
+        ),
+        None => ft(
+            "Offline account / offline mode",
+            "离线账号 / 离线模式",
+            "Офлайн-аккаунт / офлайн-режим",
+            "オフラインアカウント / オフラインモード",
+        ),
+    };
     batch.text(atlas, &acct, x + 30.0, y + 3.0, white, true);
-    batch.text(atlas, "Minecraft Java 26.3", x + 30.0, y + 17.0, dim, true);
+    batch.text(
+        atlas,
+        &format!("Minecraft Java {}", horizon_core::VANILLA_VERSION),
+        x + 30.0,
+        y + 17.0,
+        dim,
+        true,
+    );
     // Status pills.
     let px = x + inner_w - 130.0;
     batch.fill(atlas, px, y + 2.0, 58.0, 13.0, blue);
     l_text_center(batch, atlas, &ft("Engine ready", "引擎就绪", "Движок готов", "エンジン準備完了"), px + 29.0, y + 5.0, white);
     batch.fill(atlas, px + 64.0, y + 2.0, 62.0, 13.0, blue);
     l_text_center(batch, atlas, &ft("Resources ready", "资源就绪", "Ресурсы готовы", "リソース準備完了"), px + 95.0, y + 5.0, white);
-    batch.text(atlas, &ft("Default profile", "默认档案", "Профиль по умолчанию", "デフォルトプロファイル"), px + 6.0, y + 19.0, dim, true);
+    let profile = if signed.is_some() {
+        ft(
+            "Microsoft sign-in",
+            "微软正版登录",
+            "Вход Майкрософт",
+            "Microsoft サインイン",
+        )
+    } else {
+        ft(
+            "Default profile",
+            "默认档案",
+            "Профиль по умолчанию",
+            "デフォルトプロファイル",
+        )
+    };
+    batch.text(atlas, &profile, px + 6.0, y + 19.0, dim, true);
     // Big orange play button.
     let p = r.play;
     batch.fill(atlas, p[0] - 1.0, p[1] - 1.0, p[2] + 2.0, p[3] + 2.0, rgba(255, 170, 90, 160));

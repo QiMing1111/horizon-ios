@@ -582,13 +582,17 @@ impl Options {
         };
         match session {
             Ok(Some(session)) => {
+                log::info!("Horizon: starting signed in as {}", session.name);
                 o.player_name = Some(session.name.clone());
                 horizon_client::auth::set_current(session);
                 // The chat key pair, ready before the first join.
                 horizon_client::auth::prepare_chat_keys(true);
             }
-            Ok(None) => {}
-            Err(e) => eprintln!("Horizon: not signed in: {e}"),
+            Ok(None) => log::info!("Horizon: starting offline (no account session)"),
+            Err(e) => {
+                log::warn!("Horizon: not signed in: {e}");
+                eprintln!("Horizon: not signed in: {e}");
+            }
         }
         split::launcher::read_now();
         if let Some(dir) = o.game_dir.take() {
