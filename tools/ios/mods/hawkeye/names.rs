@@ -2018,3 +2018,27 @@ pub fn lookup(table: &'static str, key: &str) -> Option<&'static str> {
     }
     None
 }
+
+use std::collections::HashMap;
+use std::sync::OnceLock;
+
+static ENTITY_MAP: OnceLock<HashMap<&'static str, &'static str>> = OnceLock::new();
+static BLOCK_MAP: OnceLock<HashMap<&'static str, &'static str>> = OnceLock::new();
+
+fn parse(table: &'static str) -> HashMap<&'static str, &'static str> {
+    let mut map = HashMap::new();
+    for line in table.lines() {
+        if let Some((k, v)) = line.split_once('\t') {
+            map.insert(k, v);
+        }
+    }
+    map
+}
+
+pub fn entity_zh(key: &str) -> Option<&'static str> {
+    ENTITY_MAP.get_or_init(|| parse(ENTITY_ZH)).get(key).copied()
+}
+
+pub fn block_zh(key: &str) -> Option<&'static str> {
+    BLOCK_MAP.get_or_init(|| parse(BLOCK_ZH)).get(key).copied()
+}

@@ -25,9 +25,10 @@ pub const DESCRIPTION: &str = "实体透视与方块透视：屏幕空间 2D 描
 const PAGE_SIZE: usize = 8;
 
 /// (setting key, label, default on)
-const LIVING_CATS: [(&str, &str, bool); 4] = [
+const LIVING_CATS: [(&str, &str, bool); 5] = [
     ("player", "玩家", true),
-    ("friendly", "友好生物", true),
+    ("land", "陆地动物", true),
+    ("water", "水生动物", true),
     ("neutral", "中立生物", true),
     ("hostile", "敌对生物", true),
 ];
@@ -43,12 +44,11 @@ const NONLIVING_CATS: [(&str, &str, bool); 6] = [
 ];
 
 /// (setting key, label, default on, outline colour)
-const BLOCK_CATS: [(&str, &str, bool, u32); 5] = [
+const BLOCK_CATS: [(&str, &str, bool, u32); 4] = [
+    ("functional", "功能方块", false, 0xFF00_FFFF),
+    ("natural", "自然方块", true, 0xFF00_FFFF),
     ("building", "建筑方块", false, 0xFFC0_C0FF),
-    ("ore", "矿物", true, 0xFF00_FFFF),
-    ("plant", "植物", false, 0xFF80_FF80),
-    ("rock", "岩石", false, 0xFFC0_C0C0),
-    ("other", "其他", false, 0xFFFF_D080),
+    ("other", "其他方块", false, 0xFFFF_D080),
 ];
 
 /// The colours a category's outline may be set to (name, RGB).
@@ -70,14 +70,15 @@ const PALETTE: [(&str, u32); 15] = [
     ("淡橙", 0xFF_D080),
 ];
 /// Palette indexes a category starts with.
-const LIVING_DEFAULT_COLOR: [usize; 4] = [0, 4, 3, 1];
+const LIVING_DEFAULT_COLOR: [usize; 5] = [0, 4, 6, 3, 1];
 const NONLIVING_DEFAULT_COLOR: [usize; 6] = [12, 0, 7, 1, 11, 13];
-const BLOCK_DEFAULT_COLOR: [usize; 5] = [13, 5, 4, 10, 14];
+const BLOCK_DEFAULT_COLOR: [usize; 4] = [12, 5, 13, 14];
 
 /// (setting key, row label, default palette index)
 const COLOUR_ROWS: [(&str, &str, usize); 15] = [
     ("color.living.player", "玩家", 0),
-    ("color.living.friendly", "友好生物", 4),
+    ("color.living.land", "陆地动物", 4),
+    ("color.living.water", "水生动物", 6),
     ("color.living.neutral", "中立生物", 3),
     ("color.living.hostile", "敌对生物", 1),
     ("color.nonliving.item", "掉落物", 12),
@@ -86,10 +87,9 @@ const COLOUR_ROWS: [(&str, &str, usize); 15] = [
     ("color.nonliving.explosive", "爆炸物", 1),
     ("color.nonliving.orb", "经验球", 11),
     ("color.nonliving.other", "其他实体", 13),
+    ("color.block.functional", "功能方块", 12),
+    ("color.block.natural", "自然方块", 5),
     ("color.block.building", "建筑方块", 13),
-    ("color.block.ore", "矿物", 5),
-    ("color.block.plant", "植物", 4),
-    ("color.block.rock", "岩石", 10),
     ("color.block.other", "其他方块", 14),
 ];
 
@@ -225,14 +225,20 @@ fn next_distance(d: i32) -> i32 {
     }
 }
 
+/// 0 player, 1 land animal, 2 water animal, 3 neutral, 4 hostile.
 fn living_class(id: &str, category: &str) -> usize {
     let name = id.strip_prefix("minecraft:").unwrap_or(id);
     if name == "player" {
         0
     } else if NEUTRAL.contains(&name) {
-        2
-    } else if category == "monster" {
         3
+    } else if category == "monster" {
+        4
+    } else if matches!(
+        category,
+        "water_creature" | "water_ambient" | "axolotls" | "underground_water_creature"
+    ) {
+        2
     } else {
         1
     }
@@ -246,13 +252,13 @@ struct Config {
     entity_on: bool,
     block_on: bool,
     dist: i32,
-    living: [bool; 4],
+    living: [bool; 5],
     nonliving: [bool; 6],
-    block_cat: [bool; 5],
+    block_cat: [bool; 4],
     width: f32,
-    living_colors: [u32; 4],
+    living_colors: [u32; 5],
     nonliving_colors: [u32; 6],
-    block_colors: [u32; 5],
+    block_colors: [u32; 4],
     mob_off: std::collections::HashSet<String>,
     block_off: std::collections::HashSet<String>,
 }
@@ -285,16 +291,16 @@ fn load_config(game: &Game<'_>) -> Config {
         width: line_width(game),
         ..Config::default()
     };
-    for i in 0..4 {
+    for i in 0..5 {
         let (key, _, default) = COLOUR_ROWS[i];
         cfg.living_colors[i] = palette_colour(colour_index(game, key, default));
     }
     for i in 0..6 {
-        let (key, _, default) = COLOUR_ROWS[4 + i];
+        let (key, _, default) = COLOUR_ROWS[5 + i];
         cfg.nonliving_colors[i] = palette_colour(colour_index(game, key, default));
     }
-    for i in 0..5 {
-        let (key, _, default) = COLOUR_ROWS[10 + i];
+    for i in 0..4 {
+        let (key, _, default) = COLOUR_ROWS[11 + i];
         cfg.block_colors[i] = palette_colour(colour_index(game, key, default));
     }
     for (i, (key, _, default)) in LIVING_CATS.iter().enumerate() {
@@ -329,50 +335,60 @@ fn load_config(game: &Game<'_>) -> Config {
 // ---------------------------------------------------------------------------
 // Block classification (by block id, without the `minecraft:` namespace)
 
-const PLANT_WORDS: &[&str] = &[
-    "sapling", "leaves", "log", "wood", "flower", "tulip", "poppy", "dandelion", "daisy",
-    "cornflower", "lily", "orchid", "allium", "bluet", "oxeye", "sunflower", "lilac", "peony",
-    "rose", "bamboo", "cactus", "sugar_cane", "kelp", "seagrass", "sea_pickle", "vine", "mushroom",
-    "moss", "wheat", "carrot", "potato", "beetroot", "melon", "pumpkin", "azalea", "fern", "grass",
-    "sprout", "roots", "fungus", "wart", "shoot", "cocoa", "berry", "bush", "stem", "hyphae",
-    "coral", "sponge", "leaves", "reed",
+const FUNCTIONAL_WORDS: &[&str] = &[
+    "_door", "_trapdoor", "_button", "_sign", "lever", "pressure_plate", "redstone", "repeater",
+    "comparator", "observer", "piston", "dispenser", "dropper", "hopper", "chest", "barrel",
+    "shulker_box", "furnace", "smoker", "crafting_table", "anvil", "grindstone", "loom",
+    "cartography_table", "fletching_table", "smithing_table", "stonecutter", "composter",
+    "cauldron", "brewing_stand", "enchanting_table", "beacon", "lectern", "jukebox", "note_block",
+    "bell", "campfire", "respawn_anchor", "conduit", "lodestone", "beehive", "daylight_detector",
+    "tripwire_hook", "lightning_rod", "sculk_sensor", "sculk_shrieker", "rail", "_bed", "candle",
+    "flower_pot", "target", "cake", "cocoa",
 ];
-const ROCK_WORDS: &[&str] = &[
-    "stone", "cobble", "deepslate", "granite", "diorite", "andesite", "tuff", "calcite", "basalt",
-    "blackstone", "sand", "gravel", "dirt", "mud", "clay", "netherrack", "end_stone", "prismarine",
-    "obsidian", "bedrock", "dripstone", "magma", "soul_soil", "soul_sand", "ice", "snow",
+const NATURAL_WORDS: &[&str] = &[
+    "stone", "granite", "diorite", "andesite", "deepslate", "tuff", "calcite", "dirt", "grass",
+    "sand", "gravel", "clay", "mud", "soul_sand", "soul_soil", "netherrack", "end_stone",
+    "basalt", "blackstone", "obsidian", "bedrock", "magma", "dripstone", "ice", "snow", "moss",
+    "mycelium", "podzol", "rooted", "prismarine", "sponge", "leaves", "log", "wood", "stem",
+    "hyphae", "sapling", "flower", "tulip", "poppy", "dandelion", "daisy", "cornflower", "lily",
+    "orchid", "allium", "bluet", "oxeye", "sunflower", "lilac", "peony", "rose", "bamboo",
+    "cactus", "sugar_cane", "kelp", "seagrass", "sea_pickle", "vine", "mushroom", "wheat",
+    "carrot", "potato", "beetroot", "melon", "pumpkin", "azalea", "fern", "sprout", "roots",
+    "fungus", "wart", "shoot", "berry", "bush", "reed", "coral", "water", "lava", "glowstone",
+    "shroomlight", "amethyst", "sculk", "sculk_vein", "glow_lichen", "pale_moss", "dry_grass",
 ];
 const BUILDING_WORDS: &[&str] = &[
     "planks", "brick", "concrete", "terracotta", "glass", "wool", "carpet", "stairs", "slab",
-    "wall", "fence", "door", "trapdoor", "pane", "gate", "ladder", "scaffolding", "bars", "chain",
-    "purpur", "quartz", "copper", "tile", "shingle", "plaster", "steel", "panel", "frame",
+    "wall", "fence", "gate", "pane", "bars", "ladder", "scaffolding", "purpur", "quartz",
+    "copper", "tile", "shingle", "chiseled", "polished", "cut_", "smooth", "pillar", "mosaic",
+    "grate", "waxed", "oxidized", "weathered", "exposed", "bricks",
 ];
 const ORE_BLOCKS: &[&str] = &[
     "coal_block", "iron_block", "gold_block", "diamond_block", "emerald_block", "lapis_block",
-    "redstone_block", "copper_block", "netherite_block", "quartz_block", "amethyst_block",
-    "budding_amethyst", "ancient_debris",
+    "redstone_block", "copper_block", "netherite_block", "ancient_debris",
 ];
 
-/// 0 building, 1 ore, 2 plant, 3 rock, 4 other.
+/// 0 functional (right-click things: doors, crafting tables, furnaces...),
+/// 1 natural (soil, rock, ore, plants), 2 building (shaped variants: planks,
+/// bricks, stairs, glass, copper...), 3 other.
 fn block_class(name: &str) -> usize {
     let n = name.strip_prefix("minecraft:").unwrap_or(name);
-    if n.ends_with("_ore")
-        || n.contains("_ore_")
-        || n.starts_with("raw_")
-        || ORE_BLOCKS.contains(&n)
-    {
+    if ORE_BLOCKS.contains(&n) {
         return 1;
     }
-    if PLANT_WORDS.iter().any(|w| n.contains(w)) {
-        return 2;
-    }
-    if ROCK_WORDS.iter().any(|w| n.contains(w)) {
-        return 3;
-    }
-    if BUILDING_WORDS.iter().any(|w| n.contains(w)) {
+    if FUNCTIONAL_WORDS.iter().any(|w| n.contains(w)) {
         return 0;
     }
-    4
+    if n.ends_with("_ore") || n.contains("_ore_") || n.starts_with("raw_") {
+        return 1;
+    }
+    if BUILDING_WORDS.iter().any(|w| n.contains(w)) {
+        return 2;
+    }
+    if NATURAL_WORDS.iter().any(|w| n.contains(w)) {
+        return 1;
+    }
+    3
 }
 
 fn block_enabled(cfg: &Config, name: &str, class: usize) -> bool {
@@ -606,7 +622,7 @@ fn draw_blocks(game: &Game<'_>, batch: &mut HudBatch, cam: &NativeCamera, cfg: &
         return;
     };
     for &(pos, class) in &c.blocks {
-        let colour = cfg.block_colors[usize::from(class).min(4)];
+        let colour = cfg.block_colors[usize::from(class).min(3)];
         let min = [
             f64::from(pos[0]),
             f64::from(pos[1]),
@@ -1120,7 +1136,7 @@ fn total_height(rows: &[Row]) -> f32 {
 
 fn mob_label(id: &str) -> String {
     let bare = id.strip_prefix("minecraft:").unwrap_or(id);
-    match crate::game::hawkeye_names::lookup(crate::game::hawkeye_names::ENTITY_ZH, bare) {
+    match crate::game::hawkeye_names::entity_zh(bare) {
         Some(name) => name.to_owned(),
         None => bare.to_owned(),
     }
@@ -1128,10 +1144,30 @@ fn mob_label(id: &str) -> String {
 
 fn block_label(name: &str) -> String {
     let bare = name.strip_prefix("minecraft:").unwrap_or(name);
-    match crate::game::hawkeye_names::lookup(crate::game::hawkeye_names::BLOCK_ZH, bare) {
+    match crate::game::hawkeye_names::block_zh(bare) {
         Some(name) => name.to_owned(),
         None => bare.replace('_', " "),
     }
+}
+
+static ROWS_CACHE: Mutex<Option<(u64, ListKind, std::sync::Arc<Vec<Row>>)>> = Mutex::new(None);
+
+/// The list's rows, built once per setting change and list (the scroll redraws
+/// them every frame: building 1,800 block rows a frame is what made it stutter).
+fn cached_rows(game: &Game<'_>, cfg: &Config, list: ListKind) -> std::sync::Arc<Vec<Row>> {
+    let generation = GEN.load(Ordering::Relaxed);
+    {
+        let cache = ROWS_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((g, l, rows)) = cache.as_ref() {
+            if *g == generation && *l == list {
+                return rows.clone();
+            }
+        }
+    }
+    let rows = std::sync::Arc::new(screen_rows(game, cfg, list));
+    *ROWS_CACHE.lock().unwrap_or_else(|e| e.into_inner()) =
+        Some((generation, list, rows.clone()));
+    rows
 }
 
 fn screen_rows(game: &Game<'_>, cfg: &Config, list: ListKind) -> Vec<Row> {
@@ -1270,7 +1306,7 @@ pub fn screen_draw(game: &Game<'_>, batch: &mut HudBatch, view: &NativeScreenVie
     let mut slot = SCREEN_STATE.lock().unwrap_or_else(|e| e.into_inner());
     let st = &mut *slot;
     let p = panel_for(w, h);
-    let rows = screen_rows(game, &cfg, st.list);
+    let rows = cached_rows(game, &cfg, st.list);
     let total = total_height(&rows);
     clamp_scroll(st, p.list_h, total);
 
@@ -1301,17 +1337,32 @@ pub fn screen_draw(game: &Game<'_>, batch: &mut HudBatch, view: &NativeScreenVie
 
     let mouse = view.mouse;
     let mut y = p.list_y - st.scroll;
-    for row in &rows {
+    for (idx, row) in rows.iter().enumerate() {
         let rh = row_height(row);
         if y + rh > p.list_y && y < p.list_y + p.list_h {
             match row {
                 Row::Header(text) => {
                     game.native_fill(
                         batch,
-                        [p.x + 6.0, y + HEAD_H * 0.5, p.w - 22.0, 1.0],
+                        [p.x + 6.0, y + HEAD_H * 0.5, p.w - 28.0, 1.0],
                         0xFF60_6060,
                     );
                     game.native_text(batch, text, [p.x + 8.0, y + 2.0], 0xFFFF_FF80, true);
+                    // The section's master switch: filled when its whole section is on.
+                    let all_on = rows
+                        .iter()
+                        .skip(idx + 1)
+                        .take_while(|r| matches!(r, Row::Item { .. }))
+                        .all(|r| matches!(r, Row::Item { on: true, .. }));
+                    let bx = p.x + p.w - 22.0;
+                    if all_on {
+                        game.native_fill(batch, [bx, y + 2.0, 8.0, 8.0], 0xFFFF_FF60);
+                    } else {
+                        game.native_fill(batch, [bx, y + 2.0, 8.0, 1.0], 0xFFFF_FF60);
+                        game.native_fill(batch, [bx, y + 9.0, 8.0, 1.0], 0xFFFF_FF60);
+                        game.native_fill(batch, [bx, y + 2.0, 1.0, 8.0], 0xFFFF_FF60);
+                        game.native_fill(batch, [bx + 7.0, y + 2.0, 1.0, 8.0], 0xFFFF_FF60);
+                    }
                 }
                 Row::Item { label, on, .. } => {
                     let rect = [p.x + 2.0, y, p.w - 16.0, rh];
@@ -1364,7 +1415,7 @@ pub fn screen_pressed(game: &Game<'_>, view: &NativeScreenView<'_>, button: i32)
     }
     let mut slot = SCREEN_STATE.lock().unwrap_or_else(|e| e.into_inner());
     let st = &mut *slot;
-    let rows = screen_rows(game, &cfg, st.list);
+    let rows = cached_rows(game, &cfg, st.list);
     let total = total_height(&rows);
     clamp_scroll(st, p.list_h, total);
     let (tx, ty, th, thumb_y, thumb_h) = scrollbar_geom(&p, total, st.scroll);
@@ -1376,7 +1427,8 @@ pub fn screen_pressed(game: &Game<'_>, view: &NativeScreenView<'_>, button: i32)
     }
     let mut y = p.list_y - st.scroll;
     let mut toggle: Option<(String, bool)> = None;
-    for row in &rows {
+    let mut section: Option<usize> = None;
+    for (idx, row) in rows.iter().enumerate() {
         let rh = row_height(row);
         if y + rh > p.list_y
             && y < p.list_y + p.list_h
@@ -1385,15 +1437,34 @@ pub fn screen_pressed(game: &Game<'_>, view: &NativeScreenView<'_>, button: i32)
             && mouse[1] >= y
             && mouse[1] < y + rh
         {
-            if let Row::Item { key, on, .. } = row {
-                toggle = Some((key.clone(), !*on));
+            match row {
+                Row::Item { key, on, .. } => toggle = Some((key.clone(), !*on)),
+                Row::Header(_) => section = Some(idx),
             }
         }
         y += rh;
     }
+    let section_keys: Vec<(String, bool)> = match section {
+        Some(idx) => rows
+            .iter()
+            .skip(idx + 1)
+            .take_while(|r| matches!(r, Row::Item { .. }))
+            .filter_map(|r| match r {
+                Row::Item { key, on, .. } => Some((key.clone(), *on)),
+                _ => None,
+            })
+            .collect(),
+        None => Vec::new(),
+    };
     drop(slot);
     if let Some((key, on)) = toggle {
         put(game, &key, on);
+    } else if !section_keys.is_empty() {
+        // The section's master switch: all on when any is off, else all off.
+        let all_on = section_keys.iter().all(|(_, on)| *on);
+        for (key, _) in section_keys {
+            put(game, &key, !all_on);
+        }
     }
 }
 
@@ -1424,7 +1495,7 @@ pub fn screen_dragged(
         return;
     };
     let p = panel_for(w, h);
-    let rows = screen_rows(game, &cfg, st.list);
+    let rows = cached_rows(game, &cfg, st.list);
     let total = total_height(&rows);
     let (_tx, _ty, th, _thumb_y, thumb_h) = scrollbar_geom(&p, total, st.scroll);
     let travel = (th - thumb_h).max(1.0);
