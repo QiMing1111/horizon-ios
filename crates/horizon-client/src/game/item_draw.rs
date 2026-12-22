@@ -633,7 +633,9 @@ impl Game<'_> {
                 }
             }
             if glowing {
-                let rgb = super::glowing::team_color(self.mob_team(item.id));
+                let rgb = super::hawkeye::nonliving_colour(self, item.id).unwrap_or_else(|| {
+                    super::glowing::team_color(self.mob_team(item.id))
+                });
                 self.mark_outline(&out[entity_start..], rgb);
                 if let Some(((first, _, _), _)) = skinned {
                     let color = horizon_client::mobs::render::abgr(rgb);

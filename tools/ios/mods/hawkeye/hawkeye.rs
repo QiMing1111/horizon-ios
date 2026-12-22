@@ -643,20 +643,6 @@ fn draw_entities(game: &Game<'_>, batch: &mut HudBatch, cam: &NativeCamera, cfg:
     let maxd2 = (f64::from(dist) * 16.0).powi(2);
     let t = f64::from(cam.partial_tick);
     let cams = cam.position;
-    // Dropped items.
-    if cfg.nonliving[0] {
-        for item in game.dropped.iter() {
-            let from = [item.previous.x, item.previous.y, item.previous.z];
-            let to = [item.position.x, item.position.y, item.position.z];
-            let p = lerp3(from, to, t);
-            if too_far(p, cams, maxd2) {
-                continue;
-            }
-            let min = [p[0] - 0.125, p[1], p[2] - 0.125];
-            let max = [p[0] + 0.125, p[1] + 0.25, p[2] + 0.125];
-            draw_box(game, batch, cam, min, max, cfg.nonliving_colors[0], cfg.width);
-        }
-    }
     // Experience orbs.
     if cfg.nonliving[4] {
         for orb in game.orbs.iter() {
@@ -669,24 +655,6 @@ fn draw_entities(game: &Game<'_>, batch: &mut HudBatch, cam: &NativeCamera, cfg:
             let min = [p[0] - 0.15, p[1], p[2] - 0.15];
             let max = [p[0] + 0.15, p[1] + 0.3, p[2] + 0.15];
             draw_box(game, batch, cam, min, max, cfg.nonliving_colors[4], cfg.width);
-        }
-    }
-    // Projectiles: arrows, snowballs, ender pearls, potions, fireballs...
-    if cfg.nonliving[1] {
-        for projectile in game.creatures.projectiles.iter() {
-            let from = [
-                projectile.previous.x,
-                projectile.previous.y,
-                projectile.previous.z,
-            ];
-            let to = [projectile.position.x, projectile.position.y, projectile.position.z];
-            let p = lerp3(from, to, t);
-            if too_far(p, cams, maxd2) {
-                continue;
-            }
-            let min = [p[0] - 0.2, p[1] - 0.05, p[2] - 0.2];
-            let max = [p[0] + 0.2, p[1] + 0.35, p[2] + 0.2];
-            draw_box(game, batch, cam, min, max, cfg.nonliving_colors[1], cfg.width);
         }
     }
     // Explosives: primed TNT.
@@ -772,6 +740,26 @@ pub fn glow_colour(game: &Game<'_>, mob: &Mob) -> Option<u32> {
     let id = mob.kind.id.as_str();
     let class = living_class(id, &mob.kind.category);
     (cfg.living[class] && !cfg.mob_off.contains(id)).then(|| cfg.living_colors[class])
+}
+
+/// The outline colour of a non-living entity the entity ESP covers, for the engine's
+/// glowing pass (`glowing.rs`'s `entity_glowing` and the item/arrow outline colour):
+/// dropped items and projectiles, which the engine can outline like the mobs.
+pub fn nonliving_colour(game: &Game<'_>, id: u32) -> Option<u32> {
+    if id == 0 || !game.native_on(ID) {
+        return None;
+    }
+    let cfg = config(game);
+    if !cfg.entity_on {
+        return None;
+    }
+    if cfg.nonliving[0] && game.dropped.iter().any(|i| i.id == id) {
+        return Some(cfg.nonliving_colors[0]);
+    }
+    if cfg.nonliving[1] && game.creatures.projectiles.iter().any(|p| p.id == id) {
+        return Some(cfg.nonliving_colors[1]);
+    }
+    None
 }
 
 static MARKED: Mutex<Option<std::collections::HashSet<u32>>> = Mutex::new(None);

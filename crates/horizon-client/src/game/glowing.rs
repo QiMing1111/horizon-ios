@@ -15,6 +15,11 @@ impl Game<'_> {
     /// `Entity.isCurrentlyGlowing` of an entity that is not living (an item, a projectile):
     /// its `Glowing` tag, or shared flag 6 as a server sent it.
     pub(super) fn entity_glowing(&self, id: u32) -> bool {
+        // hawkeye's entity ESP: the dropped items and projectiles it covers glow
+        // like the mobs (its colour comes from `hawkeye::nonliving_colour`).
+        if super::hawkeye::nonliving_colour(self, id).is_some() {
+            return true;
+        }
         self.remote_glowing(id).unwrap_or_else(|| {
             self.persist_raw(id)
                 .and_then(|t| horizon_client::save::number(t.get("Glowing")))
