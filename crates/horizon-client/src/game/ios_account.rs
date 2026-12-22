@@ -30,6 +30,13 @@ const MC_LOGIN_URL: &str = "https://api.minecraftservices.com/authentication/log
 const MC_PROFILE_URL: &str = "https://api.minecraftservices.com/minecraft/profile";
 const MC_ENTITLEMENTS_URL: &str = "https://api.minecraftservices.com/entitlements/mcstore";
 
+/// Seconds since the Unix epoch.
+fn now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
 /// A signed-in player.
 pub struct Signed {
     pub name: String,
@@ -37,6 +44,9 @@ pub struct Signed {
     pub uuid: String,
     pub access_token: String,
     pub refresh_token: String,
+    /// Where the Minecraft services token (`access_token`) stops being good,
+    /// unix seconds: a token kept past that needs the sign-in chain again.
+    pub expires_at: u64,
 }
 
 impl Signed {
@@ -59,6 +69,11 @@ pub struct Saved {
     /// Without dashes.
     pub uuid: String,
     refresh_token: String,
+    /// The last Minecraft services token, kept with its expiry so the next
+    /// start skips the Microsoft -> Xbox Live -> XSTS -> Minecraft round trips
+    /// (the Amethyst launcher keeps the same). Empty or expired: sign in again.
+    access_token: String,
+    expires_at: u64,
 }
 
 fn agent() -> ureq::Agent {
@@ -262,6 +277,7 @@ pub fn minecraft(msa_access: &str, refresh_token: String) -> Result<Signed, Stri
         return Err(format!("The Minecraft services refused the sign-in ({status})."));
     }
     let access_token = text(&login, "access_token").ok_or("Minecraft sent no access token")?;
+    let expires_at = now() + login.get("expires_in").and_then(Value::as_u64).unwrap_or(0);
     let (status, profile) = get_bearer(MC_PROFILE_URL, &access_token)?;
     if status == 404 {
         let owns = get_bearer(MC_ENTITLEMENTS_URL, &access_token)
@@ -283,11 +299,23 @@ pub fn minecraft(msa_access: &str, refresh_token: String) -> Result<Signed, Stri
         uuid: text(&profile, "id").ok_or("The Minecraft profile has no id")?,
         access_token,
         refresh_token,
+        expires_at,
     })
 }
 
-/// Signs the kept account in again, without the player.
+/// Signs the kept account in again, without the player. A Minecraft token
+/// still good on file starts the game at once; otherwise the whole chain runs.
 pub fn resume(saved: &Saved) -> Result<Signed, String> {
+    if !saved.access_token.is_empty() && saved.expires_at > now() + 60 {
+        log::info!("Horizon iOS: using the kept sign-in of {}", saved.name);
+        return Ok(Signed {
+            name: saved.name.clone(),
+            uuid: saved.uuid.clone(),
+            access_token: saved.access_token.clone(),
+            refresh_token: saved.refresh_token.clone(),
+            expires_at: saved.expires_at,
+        });
+    }
     let (access, refresh_token) = refresh(&saved.refresh_token)?;
     minecraft(&access, refresh_token)
 }
@@ -312,6 +340,8 @@ fn parse(entry: &Value) -> Option<Saved> {
         name: text(entry, "name")?,
         uuid: text(entry, "uuid").unwrap_or_default(),
         refresh_token: text(entry, "refresh_token")?,
+        access_token: text(entry, "access_token").unwrap_or_default(),
+        expires_at: entry.get("expires_at").and_then(Value::as_u64).unwrap_or(0),
     })
 }
 
@@ -335,7 +365,15 @@ fn write(accounts: &[Saved]) {
     };
     let list: Vec<Value> = accounts
         .iter()
-        .map(|a| json!({ "name": a.name, "uuid": a.uuid, "refresh_token": a.refresh_token }))
+        .map(|a| {
+            json!({
+                "name": a.name,
+                "uuid": a.uuid,
+                "refresh_token": a.refresh_token,
+                "access_token": a.access_token,
+                "expires_at": a.expires_at,
+            })
+        })
         .collect();
     let body = json!({ "accounts": list }).to_string();
     let written = path
@@ -371,6 +409,8 @@ pub fn save(signed: &Signed) {
             name: signed.name.clone(),
             uuid: signed.uuid.clone(),
             refresh_token: signed.refresh_token.clone(),
+            access_token: signed.access_token.clone(),
+            expires_at: signed.expires_at,
         },
     );
     write(&accounts);
