@@ -45,6 +45,12 @@ fn static_entity_shader() -> String {
 mod crumbling_tests;
 mod entity_batch;
 mod entity_outline;
+
+/// Whether glowing-entity outlines run the blur that makes the thick glow (true)
+/// or stay the bare one-pixel outline (false): hawkeye's thin outline setting.
+pub fn set_entity_outline_blur(on: bool) {
+    entity_outline::OUTLINE_BLUR.store(on, std::sync::atomic::Ordering::Relaxed);
+}
 #[cfg(test)]
 mod inter_stage_tests;
 #[cfg(test)]

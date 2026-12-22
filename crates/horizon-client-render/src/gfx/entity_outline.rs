@@ -4,6 +4,11 @@
 //! `entity_outline_box_blur` across and up), and `LevelRenderer.blitEntityOutline` onto
 //! the frame after the hand.
 use super::Vertex;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// Whether the sobel outline is widened by the two blur passes (the thick glow),
+/// or blitted as the bare one-pixel outline (`set_entity_outline_blur`).
+pub(super) static OUTLINE_BLUR: AtomicBool = AtomicBool::new(true);
 
 /// `entityOutlineTarget`'s `GpuFormat.RGBA8_UNORM`.
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
@@ -309,7 +314,13 @@ impl EntityOutline {
             ("Entity outline blur up", &t.swap, clear),
             ("Entity outline blit", frame, wgpu::LoadOp::Load),
         ];
+        let blur = OUTLINE_BLUR.load(Ordering::Relaxed);
         for (i, (label, view, load)) in steps.into_iter().enumerate() {
+            // The two blur passes spread the sobel line into the glow: off leaves
+            // the one-pixel outline in `swap`, which the blit reads as it is.
+            if matches!(i, 1 | 2) && !blur {
+                continue;
+            }
             let mut pass = begin(encoder, label, view, load, timing.as_deref_mut());
             pass.set_pipeline(&self.passes[i]);
             pass.set_bind_group(0, &t.groups[i], &[]);

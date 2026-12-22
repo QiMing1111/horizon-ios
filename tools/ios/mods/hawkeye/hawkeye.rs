@@ -105,15 +105,16 @@ fn colour_index(game: &Game<'_>, key: &str, default: usize) -> usize {
         .unwrap_or(default)
 }
 
-/// The line widths the setting steps through, in GUI pixels (0.5 = half a GUI pixel,
-/// a screen pixel and a half at the usual GUI scales): thin first.
-const WIDTHS: [f32; 9] = [0.5, 0.75, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0];
+/// The line widths the setting steps through, in screen pixels (1 = one pixel on
+/// the screen, whatever the GUI scale): thin first. The default (3) is the old
+/// one-GUI-pixel line at the usual GUI scale of 3.
+const WIDTHS: [f32; 9] = [1.0, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0, 12.0, 16.0];
 
 fn line_width(game: &Game<'_>) -> f32 {
     game.native_setting(ID, "width")
         .and_then(|v| v.trim().parse::<f32>().ok())
-        .unwrap_or(1.0)
-        .clamp(0.25, 16.0)
+        .unwrap_or(3.0)
+        .clamp(0.5, 32.0)
 }
 
 fn next_width(w: f32) -> f32 {
@@ -269,6 +270,9 @@ fn config(game: &Game<'_>) -> std::sync::Arc<Config> {
         }
     }
     let cfg = std::sync::Arc::new(load_config(game));
+    // A thin line setting (2 screen pixels or less) also leaves the engine's
+    // glowing outline as the bare one-pixel sobel edge instead of the glow.
+    horizon_client::gfx::set_entity_outline_blur(cfg.width > 2.0);
     *CONFIG.lock().unwrap_or_else(|e| e.into_inner()) = Some((generation, cfg.clone()));
     cfg
 }
@@ -515,8 +519,10 @@ fn draw_box(
     let [a, r, g, b] = colour.to_be_bytes();
     let color = horizon_client::hud::rgba(r, g, b, a);
     let atlas = &game.gui.atlas;
+    // The setting is in screen pixels; the quads are in GUI pixels.
+    let t = (width / batch.scale.max(1.0)).max(0.3);
     for &(i, j) in &CUBE_EDGES {
-        let quad = line_quad(pts[usize::from(i)], pts[usize::from(j)], width.max(0.25));
+        let quad = line_quad(pts[usize::from(i)], pts[usize::from(j)], t);
         batch.fill_quad(atlas, quad, color);
     }
 }
@@ -932,6 +938,16 @@ fn open_list_screen(game: &mut Game<'_>, list: ListKind) {
         st.list = list;
         st.scroll = 0.0;
         st.drag = None;
+    }
+    // A mod screen only opens over gameplay (`native_mod_screen_open`): close
+    // Options first, and the pause menu it returns to when it was opened there.
+    let _ = game.handle_option_events(vec![horizon_client::options_ui::Event::Close]);
+    if game.screen == crate::game::Screen::Paused {
+        game.close_container();
+        game.pause_focus = None;
+        game.screen = crate::game::Screen::Playing;
+        game.pause_menu = true;
+        game.capture(true);
     }
     game.native_mod_screen_open(ID);
 }
