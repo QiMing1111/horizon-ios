@@ -45,7 +45,7 @@ const NONLIVING_CATS: [(&str, &str, bool); 6] = [
 
 /// (setting key, label, default on, outline colour)
 const BLOCK_CATS: [(&str, &str, bool, u32); 5] = [
-    ("mineral", "矿物", true, 0xFF00_FFFF),
+    ("mineral", "矿石", true, 0xFF00_FFFF),
     ("natural", "自然方块", false, 0xFF80_FF80),
     ("building", "建筑方块", false, 0xFFC0_C0FF),
     ("functional", "功能方块", false, 0xFFFF_FF60),
@@ -88,7 +88,7 @@ const COLOUR_ROWS: [(&str, &str, usize); 16] = [
     ("color.nonliving.explosive", "爆炸物", 1),
     ("color.nonliving.orb", "经验球", 11),
     ("color.nonliving.other", "其他实体", 13),
-    ("color.block.mineral", "矿物", 5),
+    ("color.block.mineral", "矿石", 5),
     ("color.block.natural", "自然方块", 4),
     ("color.block.building", "建筑方块", 13),
     ("color.block.functional", "功能方块", 12),
