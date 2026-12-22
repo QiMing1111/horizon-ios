@@ -1136,6 +1136,13 @@ enum Row {
         open: bool,
         all_on: bool,
     },
+    /// A category with no per-type list of its own (the player and the
+    /// non-living entities): the whole row is its switch.
+    Switch {
+        label: &'static str,
+        key: String,
+        on: bool,
+    },
     Item {
         label: String,
         key: String,
@@ -1145,7 +1152,7 @@ enum Row {
 
 fn row_height(row: &Row) -> f32 {
     match row {
-        Row::Category { .. } => HEAD_H,
+        Row::Category { .. } | Row::Switch { .. } => HEAD_H,
         Row::Item { .. } => ROW_H,
     }
 }
@@ -1240,6 +1247,7 @@ fn cached_rows(
 fn item_label(row: &Row) -> &str {
     match row {
         Row::Item { label, .. } => label,
+        Row::Switch { label, .. } => label,
         Row::Category { .. } => "",
     }
 }
@@ -1254,8 +1262,17 @@ fn screen_rows(game: &Game<'_>, cfg: &Config, view: View, expanded: u32, query: 
             };
             let groups = type_items(game, cfg, list);
             let mut rows = Vec::new();
+            if view == View::Mobs {
+                // The player has no entity type of its own in the registry: its
+                // category row is the switch itself (`cat.player`).
+                rows.push(Row::Switch {
+                    label: LIVING_CATS[0].1,
+                    key: format!("cat.{}", LIVING_CATS[0].0),
+                    on: cfg.living[0],
+                });
+            }
             for (class, items) in groups.iter().enumerate() {
-                if items.is_empty() {
+                if items.is_empty() || (view == View::Mobs && class == 0) {
                     continue;
                 }
                 let open = expanded & (1 << class) != 0;
@@ -1273,6 +1290,18 @@ fn screen_rows(game: &Game<'_>, cfg: &Config, view: View, expanded: u32, query: 
                             on: *on,
                         });
                     }
+                }
+            }
+            if view == View::Mobs {
+                // The non-living entities (dropped items, projectiles, boats
+                // and carts, TNT, orbs, item frames and the rest): each is one
+                // category switch (`cat.item` ...), not a list of types.
+                for (i, (key, label, _)) in NONLIVING_CATS.iter().enumerate() {
+                    rows.push(Row::Switch {
+                        label: *label,
+                        key: format!("cat.{key}"),
+                        on: cfg.nonliving[i],
+                    });
                 }
             }
             rows
@@ -1304,6 +1333,22 @@ fn screen_rows(game: &Game<'_>, cfg: &Config, view: View, expanded: u32, query: 
                         on: !cfg.mob_off.contains(id.as_str()),
                     });
                 }
+            }
+            for (i, (key, label, _)) in NONLIVING_CATS.iter().enumerate() {
+                if label.contains(needle.as_str()) {
+                    rows.push(Row::Switch {
+                        label: *label,
+                        key: format!("cat.{key}"),
+                        on: cfg.nonliving[i],
+                    });
+                }
+            }
+            if LIVING_CATS[0].1.contains(needle.as_str()) {
+                rows.push(Row::Switch {
+                    label: LIVING_CATS[0].1,
+                    key: format!("cat.{}", LIVING_CATS[0].0),
+                    on: cfg.living[0],
+                });
             }
             rows.sort_by(|a, b| item_label(a).cmp(item_label(b)));
             rows
@@ -1527,6 +1572,23 @@ pub fn screen_draw(game: &Game<'_>, batch: &mut HudBatch, view: &NativeScreenVie
                         game.native_fill(batch, [bx + 7.0, y + 2.0, 1.0, 8.0], 0xFFFF_FF60);
                     }
                 }
+                Row::Switch { label, on, .. } => {
+                    let rect = [p.x + 2.0, y, p.w - 16.0, rh];
+                    if hit(rect, mouse) {
+                        game.native_fill(batch, rect, 0x30FF_FFFF);
+                    }
+                    let label = fit_text(game, label, p.w - 48.0);
+                    game.native_text(batch, &label, [p.x + 8.0, y + 2.0], 0xFFFF_FF80, true);
+                    let bx = p.x + p.w - 22.0;
+                    if *on {
+                        game.native_fill(batch, [bx, y + 2.0, 8.0, 8.0], 0xFFFF_FF60);
+                    } else {
+                        game.native_fill(batch, [bx, y + 2.0, 8.0, 1.0], 0xFFFF_FF60);
+                        game.native_fill(batch, [bx, y + 9.0, 8.0, 1.0], 0xFFFF_FF60);
+                        game.native_fill(batch, [bx, y + 2.0, 1.0, 8.0], 0xFFFF_FF60);
+                        game.native_fill(batch, [bx + 7.0, y + 2.0, 1.0, 8.0], 0xFFFF_FF60);
+                    }
+                }
                 Row::Item { label, on, .. } => {
                     let rect = [p.x + 2.0, y, p.w - 16.0, rh];
                     if hit(rect, mouse) {
@@ -1633,6 +1695,7 @@ pub fn screen_pressed(game: &Game<'_>, view: &NativeScreenView<'_>, button: i32)
     if let Some((idx, row_y)) = clicked {
         match &rows[idx] {
             Row::Item { key, on, .. } => act = Some(Act::Toggle(key.clone(), !*on)),
+            Row::Switch { key, on, .. } => act = Some(Act::Toggle(key.clone(), !*on)),
             Row::Category { class, .. } => {
                 // The box at the right is the category's own switch; the
                 // rest of the row folds it open or shut.
