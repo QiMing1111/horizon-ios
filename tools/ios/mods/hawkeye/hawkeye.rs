@@ -44,10 +44,11 @@ const NONLIVING_CATS: [(&str, &str, bool); 6] = [
 ];
 
 /// (setting key, label, default on, outline colour)
-const BLOCK_CATS: [(&str, &str, bool, u32); 4] = [
-    ("functional", "功能方块", false, 0xFF00_FFFF),
-    ("natural", "自然方块", true, 0xFF00_FFFF),
+const BLOCK_CATS: [(&str, &str, bool, u32); 5] = [
+    ("mineral", "矿物", true, 0xFF00_FFFF),
+    ("natural", "自然方块", false, 0xFF80_FF80),
     ("building", "建筑方块", false, 0xFFC0_C0FF),
+    ("functional", "功能方块", false, 0xFFFF_FF60),
     ("other", "其他方块", false, 0xFFFF_D080),
 ];
 
@@ -72,10 +73,10 @@ const PALETTE: [(&str, u32); 15] = [
 /// Palette indexes a category starts with.
 const LIVING_DEFAULT_COLOR: [usize; 5] = [0, 4, 6, 3, 1];
 const NONLIVING_DEFAULT_COLOR: [usize; 6] = [12, 0, 7, 1, 11, 13];
-const BLOCK_DEFAULT_COLOR: [usize; 4] = [12, 5, 13, 14];
+const BLOCK_DEFAULT_COLOR: [usize; 5] = [5, 4, 13, 12, 14];
 
 /// (setting key, row label, default palette index)
-const COLOUR_ROWS: [(&str, &str, usize); 15] = [
+const COLOUR_ROWS: [(&str, &str, usize); 16] = [
     ("color.living.player", "玩家", 0),
     ("color.living.land", "陆地动物", 4),
     ("color.living.water", "水生动物", 6),
@@ -87,9 +88,10 @@ const COLOUR_ROWS: [(&str, &str, usize); 15] = [
     ("color.nonliving.explosive", "爆炸物", 1),
     ("color.nonliving.orb", "经验球", 11),
     ("color.nonliving.other", "其他实体", 13),
-    ("color.block.functional", "功能方块", 12),
-    ("color.block.natural", "自然方块", 5),
+    ("color.block.mineral", "矿物", 5),
+    ("color.block.natural", "自然方块", 4),
     ("color.block.building", "建筑方块", 13),
+    ("color.block.functional", "功能方块", 12),
     ("color.block.other", "其他方块", 14),
 ];
 
@@ -254,11 +256,11 @@ struct Config {
     dist: i32,
     living: [bool; 5],
     nonliving: [bool; 6],
-    block_cat: [bool; 4],
+    block_cat: [bool; 5],
     width: f32,
     living_colors: [u32; 5],
     nonliving_colors: [u32; 6],
-    block_colors: [u32; 4],
+    block_colors: [u32; 5],
     mob_off: std::collections::HashSet<String>,
     block_off: std::collections::HashSet<String>,
 }
@@ -299,7 +301,7 @@ fn load_config(game: &Game<'_>) -> Config {
         let (key, _, default) = COLOUR_ROWS[5 + i];
         cfg.nonliving_colors[i] = palette_colour(colour_index(game, key, default));
     }
-    for i in 0..4 {
+    for i in 0..5 {
         let (key, _, default) = COLOUR_ROWS[11 + i];
         cfg.block_colors[i] = palette_colour(colour_index(game, key, default));
     }
@@ -364,23 +366,24 @@ const BUILDING_WORDS: &[&str] = &[
     "grate", "waxed", "oxidized", "weathered", "exposed", "bricks",
 ];
 const ORE_BLOCKS: &[&str] = &[
-    "coal_block", "iron_block", "gold_block", "diamond_block", "emerald_block", "lapis_block",
-    "redstone_block", "copper_block", "netherite_block", "ancient_debris",
+    "coal_block", "raw_iron_block", "raw_gold_block", "raw_copper_block", "iron_block",
+    "gold_block", "diamond_block", "emerald_block", "lapis_block", "redstone_block",
+    "copper_block", "netherite_block", "quartz_block", "amethyst_block", "budding_amethyst",
+    "ancient_debris", "nether_gold_ore", "nether_quartz_ore",
 ];
 
-/// 0 functional (right-click things: doors, crafting tables, furnaces...),
-/// 1 natural (soil, rock, ore, plants), 2 building (shaped variants: planks,
-/// bricks, stairs, glass, copper...), 3 other.
+/// 0 mineral (ores, raw ore blocks, blocks of metal/gem: gold_block, iron_block...),
+/// 1 natural (soil, rock, plants...), 2 building (shaped variants: planks, bricks,
+/// stairs, glass, copper...), 3 functional (doors, crafting tables, furnaces...),
+/// 4 other.
 fn block_class(name: &str) -> usize {
     let n = name.strip_prefix("minecraft:").unwrap_or(name);
-    if ORE_BLOCKS.contains(&n) {
-        return 1;
-    }
-    if FUNCTIONAL_WORDS.iter().any(|w| n.contains(w)) {
+    if ORE_BLOCKS.contains(&n) || n.ends_with("_ore") || n.contains("_ore_") || n.starts_with("raw_")
+    {
         return 0;
     }
-    if n.ends_with("_ore") || n.contains("_ore_") || n.starts_with("raw_") {
-        return 1;
+    if FUNCTIONAL_WORDS.iter().any(|w| n.contains(w)) {
+        return 3;
     }
     if BUILDING_WORDS.iter().any(|w| n.contains(w)) {
         return 2;
@@ -388,7 +391,7 @@ fn block_class(name: &str) -> usize {
     if NATURAL_WORDS.iter().any(|w| n.contains(w)) {
         return 1;
     }
-    3
+    4
 }
 
 fn block_enabled(cfg: &Config, name: &str, class: usize) -> bool {
@@ -622,7 +625,7 @@ fn draw_blocks(game: &Game<'_>, batch: &mut HudBatch, cam: &NativeCamera, cfg: &
         return;
     };
     for &(pos, class) in &c.blocks {
-        let colour = cfg.block_colors[usize::from(class).min(3)];
+        let colour = cfg.block_colors[usize::from(class).min(4)];
         let min = [
             f64::from(pos[0]),
             f64::from(pos[1]),
