@@ -382,7 +382,9 @@ fn block_class(name: &str) -> usize {
     {
         return 0;
     }
-    if FUNCTIONAL_WORDS.iter().any(|w| n.contains(w)) {
+    if FUNCTIONAL_WORDS.iter().any(|w| n.contains(w))
+        || (n.contains("torch") && !n.contains("torchflower"))
+    {
         return 3;
     }
     if BUILDING_WORDS.iter().any(|w| n.contains(w)) {
