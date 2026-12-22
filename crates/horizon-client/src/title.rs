@@ -1544,7 +1544,10 @@ impl Title {
     /// Vanilla bypasses the selector when there are no saves.
     pub fn enter_singleplayer(&mut self) {
         self.search.clear();
-        self.search_focused = true;
+        // iOS: don't focus the search box as the screen opens — the on-screen
+        // keyboard would pop up for a field nobody asked to type in. A tap on
+        // the box focuses it as before.
+        self.search_focused = false;
         self.scroll.set(crate::ui::Scroll::default());
         let worlds = list_worlds(&self.saves);
         self.create_return_to_main = worlds.is_empty();
