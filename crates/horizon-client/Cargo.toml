@@ -13,6 +13,8 @@ autotests = false
 [dependencies]
 horizon-cosmetics = { path = "../horizon-cosmetics" }
 horizon-client-lib = { path = "../horizon-client-lib", default-features = false }
+horizon-plugin-api = { path = "../horizon-plugin-api" }
+libc = "0.2"
 horizon-assets = { path = "../horizon-assets" }
 horizon-client-core = { path = "../horizon-client-core" }
 horizon-client-input = { path = "../horizon-client-input" }

@@ -138,6 +138,7 @@ mod game_tests;
 mod gamemode_switcher;
 mod ghasts;
 mod glowing;
+pub mod plugins;
 mod golems;
 mod growth;
 mod hand;
@@ -8644,6 +8645,7 @@ impl Game<'_> {
                 let draws = hud_layout::crosshair(wi, hi, attack, full);
                 self.gui_layer("minecraft:crosshair", &mut batch, |g, batch| {
                     hud_layout::paint(batch, &g.gui.atlas, &draws);
+                    crate::game::plugins::draw(g, batch);
                 });
             }
             self.gui_layer("minecraft:hotbar", &mut batch, |g, batch| {

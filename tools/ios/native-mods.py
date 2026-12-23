@@ -72,6 +72,9 @@ def local_bundles():
         return []
     found = []
     for name in sorted(os.listdir(root)):
+        # Jade moved to the injected plugin dylib (crates/horizon-jade-plugin).
+        if name == "jade":
+            continue
         bundle = os.path.join(root, name)
         if os.path.isfile(os.path.join(bundle, "horizon-mixin.toml")):
             found.append((name, bundle))
