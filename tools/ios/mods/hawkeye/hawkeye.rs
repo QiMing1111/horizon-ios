@@ -182,6 +182,9 @@ struct Cache {
     dimension: String,
     revision: u64,
     membership: u64,
+    /// The settings cover no block type at all: do not scan and do not
+    /// rescan when the world or chunk membership changes.
+    empty: bool,
 }
 
 static CACHE: Mutex<Option<Cache>> = Mutex::new(None);
@@ -702,8 +705,7 @@ fn draw_blocks(game: &Game<'_>, batch: &mut HudBatch, cam: &NativeCamera, cfg: &
                 c.generation != generation
                     || c.dist != dist
                     || c.dimension != cam.dimension
-                    || c.revision != revision
-                    || c.membership != membership
+                    || (!c.empty && (c.revision != revision || c.membership != membership))
             }
         }
     };
@@ -712,10 +714,12 @@ fn draw_blocks(game: &Game<'_>, batch: &mut HudBatch, cam: &NativeCamera, cfg: &
         let need_wanted = cache.as_ref().is_none_or(|c| c.generation != generation);
         if need_wanted {
             let wanted = build_wanted(game, cfg);
+            let empty = wanted.iter().all(|&v| v == 0);
             match cache.as_mut() {
                 Some(c) => {
                     c.generation = generation;
                     c.wanted = wanted;
+                    c.empty = empty;
                 }
                 None => {
                     *cache = Some(Cache {
@@ -726,12 +730,17 @@ fn draw_blocks(game: &Game<'_>, batch: &mut HudBatch, cam: &NativeCamera, cfg: &
                         dimension: cam.dimension.clone(),
                         revision,
                         membership,
+                        empty,
                     });
                 }
             }
         }
         if let Some(c) = cache.as_mut() {
-            c.blocks = scan(game, dist, &c.wanted, px, pz, cam.position);
+            c.blocks = if c.empty {
+                Vec::new()
+            } else {
+                scan(game, dist, &c.wanted, px, pz, cam.position)
+            };
             c.dist = dist;
             c.dimension = cam.dimension.clone();
             c.revision = revision;
@@ -935,7 +944,7 @@ pub fn draw(game: &Game<'_>, batch: &mut HudBatch) {
     if batch.width <= 0.0 || batch.height <= 0.0 {
         return;
     }
-    if cfg.block_on {
+    if cfg.block_on && cfg.block_cat.iter().any(|&on| on) {
         draw_blocks(game, batch, &cam, &cfg);
     }
     if cfg.entity_on {
