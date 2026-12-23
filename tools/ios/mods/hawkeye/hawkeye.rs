@@ -768,10 +768,20 @@ pub fn nonliving_colour(game: &Game<'_>, id: u32) -> Option<u32> {
     None
 }
 
-/// Once a tick. The entity outlines no longer set a mob's `glowing` field: the
-/// engine asks `glow_colour` for every mob each frame (`glowing.rs`), so the
-/// switches act at once, even while a screen pauses the world and no tick runs.
-pub fn tick(_game: &mut Game<'_>) {}
+/// Once a tick. The outlines themselves are decided every frame (`glow_colour`,
+/// asked by `glowing.rs`); this only repairs what older builds left behind.
+pub fn tick(game: &mut Game<'_>) {
+    // Up to v80 the ESP marked every mob it covered by setting `Mob::glowing`.
+    // That field is saved with the entity (`Glowing` NBT) and sent in its
+    // metadata, so those mobs came back glowing — a white outline in the team
+    // colour — even with every ESP switch off. A glow from the effect is real
+    // (`has_effect`); any other flag is ours to clear.
+    for mob in game.mobs.iter_mut() {
+        if mob.glowing && !mob.has_effect("minecraft:glowing") {
+            mob.glowing = false;
+        }
+    }
+}
 
 /// Draws both ESPs for this frame's HUD layer.
 pub fn draw(game: &Game<'_>, batch: &mut HudBatch) {
