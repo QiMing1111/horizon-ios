@@ -13,9 +13,9 @@ use horizon_client::mobs::Mob;
 use horizon_client::hud::HudBatch;
 use horizon_client::mod_api::NativeCamera;
 use horizon_world::registry::BlockStateId;
-use std::collections::HashMap;
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::collections::{HashMap, HashSet};
+use std::sync::{Mutex, RwLock};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
 
 pub const ID: &str = "hawkeye";
 pub const NAME: &str = "鹰眼";
@@ -176,7 +176,7 @@ static BLOCK_NAMES: Mutex<Option<Vec<String>>> = Mutex::new(None);
 
 struct Cache {
     generation: u64,
-    wanted: HashMap<u32, u8>,
+    wanted: Vec<u8>,
     blocks: Vec<([i32; 3], u8)>,
     dist: i32,
     dimension: String,
@@ -270,6 +270,90 @@ static CONFIG: Mutex<Option<(u64, std::sync::Arc<Config>)>> = Mutex::new(None);
 /// `glow_colour` / `nonliving_colour` for every entity every frame, and with
 /// the ESP off they must not lock the config or hash the mod list each time.
 static ENTITY_ON: AtomicBool = AtomicBool::new(false);
+/// Whether the mod itself is on in Options > Mods, mirrored so the per-entity
+/// callbacks do not read the settings store every frame.
+static MOD_ON: AtomicBool = AtomicBool::new(false);
+/// Bits 0/1: dropped items and projectiles are covered by the entity ESP.
+static NONLIVING_MASK: AtomicU8 = AtomicU8::new(0);
+static ITEM_COLOUR: AtomicU32 = AtomicU32::new(0);
+static PROJECTILE_COLOUR: AtomicU32 = AtomicU32::new(0);
+
+/// The colour each mob kind gets, or None when the ESP leaves it out. Built
+/// once per settings generation: `glow_colour` is called for every rendered
+/// mob every frame and must not lock the config or classify strings there.
+struct KindCache {
+    generation: u64,
+    colours: HashMap<String, Option<u32>>,
+}
+static KIND_COLORS: RwLock<Option<KindCache>> = RwLock::new(None);
+
+/// Entity ids covered by the dropped-item / projectile switches, refreshed
+/// once a tick. `nonliving_colour` is called for every such entity every
+/// frame, so it does O(1) lookups instead of scanning the whole list.
+static DROPPED_IDS: RwLock<Option<HashSet<u32>>> = RwLock::new(None);
+static PROJECTILE_IDS: RwLock<Option<HashSet<u32>>> = RwLock::new(None);
+
+/// Chunk membership revision last cleaned of NBT-saved `Glowing` flags.
+static CLEAN_MEMBERSHIP: AtomicU64 = AtomicU64::new(u64::MAX);
+
+fn id_set_contains(set: &RwLock<Option<HashSet<u32>>>, id: u32) -> bool {
+    set.read()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .is_some_and(|s| s.contains(&id))
+}
+
+fn refresh_entity_ids(game: &Game<'_>) {
+    let mask = NONLIVING_MASK.load(Ordering::Relaxed);
+    {
+        let mut guard = DROPPED_IDS.write().unwrap_or_else(|e| e.into_inner());
+        let set = guard.get_or_insert_with(HashSet::new);
+        set.clear();
+        if mask & 1 != 0 {
+            set.extend(game.dropped.iter().map(|i| i.id));
+        }
+    }
+    {
+        let mut guard = PROJECTILE_IDS.write().unwrap_or_else(|e| e.into_inner());
+        let set = guard.get_or_insert_with(HashSet::new);
+        set.clear();
+        if mask & 2 != 0 {
+            set.extend(game.creatures.projectiles.iter().map(|p| p.id));
+        }
+    }
+}
+
+/// The colour this mob kind gets under the current settings, or None when
+/// the entity ESP does not cover it.
+fn mob_colour(game: &Game<'_>, mob: &Mob) -> Option<u32> {
+    let generation = GEN.load(Ordering::Relaxed);
+    {
+        let cache = KIND_COLORS.read().unwrap_or_else(|e| e.into_inner());
+        if let Some(cache) = cache.as_ref()
+            && cache.generation == generation
+            && let Some(&colour) = cache.colours.get(mob.kind.id.as_str())
+        {
+            return colour;
+        }
+    }
+    let cfg = config(game);
+    let class = living_class(&mob.kind.id, &mob.kind.category);
+    let category_on = class != 0 || cfg.living[0];
+    let colour = (category_on && !cfg.mob_off.contains(&mob.kind.id))
+        .then(|| cfg.living_colors[class]);
+    let mut cache = KIND_COLORS.write().unwrap_or_else(|e| e.into_inner());
+    let now = GEN.load(Ordering::Relaxed);
+    let entry = cache.get_or_insert_with(|| KindCache {
+        generation: now,
+        colours: HashMap::new(),
+    });
+    if entry.generation != now {
+        entry.generation = now;
+        entry.colours.clear();
+    }
+    entry.colours.insert(mob.kind.id.clone(), colour);
+    colour
+}
 
 fn config(game: &Game<'_>) -> std::sync::Arc<Config> {
     let generation = GEN.load(Ordering::Relaxed);
@@ -283,6 +367,12 @@ fn config(game: &Game<'_>) -> std::sync::Arc<Config> {
     }
     let cfg = std::sync::Arc::new(load_config(game));
     ENTITY_ON.store(cfg.entity_on, Ordering::Relaxed);
+    NONLIVING_MASK.store(
+        u8::from(cfg.nonliving[0]) | (u8::from(cfg.nonliving[1]) << 1),
+        Ordering::Relaxed,
+    );
+    ITEM_COLOUR.store(cfg.nonliving_colors[0], Ordering::Relaxed);
+    PROJECTILE_COLOUR.store(cfg.nonliving_colors[1], Ordering::Relaxed);
     // The glowing outline takes its width from the same setting, so mobs and
     // the wireframes stay the same thickness at every step.
     horizon_client::gfx::set_entity_outline_width(cfg.width);
@@ -422,16 +512,18 @@ fn block_names(game: &Game<'_>) -> Vec<String> {
     names.clone().unwrap_or_default()
 }
 
-fn build_wanted(game: &Game<'_>, cfg: &Config) -> HashMap<u32, u8> {
+/// 0 = not wanted, otherwise the block class + 1. A flat table indexed by
+/// `BlockStateId` keeps the inner scan loop away from hashing.
+fn build_wanted(game: &Game<'_>, cfg: &Config) -> Vec<u8> {
     let registry = game.pack.assets.registry;
-    let mut wanted = HashMap::new();
+    let mut wanted = vec![0u8; registry.len()];
     for i in 0..registry.len() {
         let Some(state) = registry.state(BlockStateId(i as u32)) else {
             continue;
         };
         let class = block_class(&state.name);
         if block_enabled(cfg, &state.name, class) {
-            wanted.insert(i as u32, class as u8);
+            wanted[i] = class as u8 + 1;
         }
     }
     wanted
@@ -440,7 +532,7 @@ fn build_wanted(game: &Game<'_>, cfg: &Config) -> HashMap<u32, u8> {
 fn scan(
     game: &Game<'_>,
     dist: i32,
-    wanted: &HashMap<u32, u8>,
+    wanted: &[u8],
     cx0: i32,
     cz0: i32,
     at: [f64; 3],
@@ -454,15 +546,17 @@ fn scan(
         let top = chunk.max_y();
         while y < top {
             if let Ok(section) = chunk.section_at(y) {
-                if section.blocks.maybe_has(|id| wanted.contains_key(&id)) {
+                if section.blocks.maybe_has(|id| wanted.get(id as usize).is_some_and(|&v| v != 0)) {
                     let mut buf = [0u32; 4096];
                     section.unpack(&mut buf);
                     for (i, &id) in buf.iter().enumerate() {
-                        if let Some(&class) = wanted.get(&id) {
+                        if let Some(&w) = wanted.get(id as usize)
+                            && w != 0
+                        {
                             let lx = (i & 15) as i32;
                             let lz = ((i >> 4) & 15) as i32;
                             let ly = ((i >> 8) & 15) as i32;
-                            out.push(([cx * 16 + lx, y + ly, cz * 16 + lz], class));
+                            out.push(([cx * 16 + lx, y + ly, cz * 16 + lz], w - 1));
                         }
                     }
                 }
@@ -483,15 +577,17 @@ fn scan(
 // ---------------------------------------------------------------------------
 // Drawing
 
-fn project(cam: &NativeCamera, p: [f64; 3], w: f32, h: f32) -> Option<[f32; 2]> {
+fn view_proj(cam: &NativeCamera) -> glam::Mat4 {
+    glam::Mat4::from_cols_array(&cam.projection) * glam::Mat4::from_cols_array(&cam.view)
+}
+
+fn project(cam: &NativeCamera, vp: &glam::Mat4, p: [f64; 3], w: f32, h: f32) -> Option<[f32; 2]> {
     let rel = glam::Vec3::new(
         (p[0] - cam.position[0]) as f32,
         (p[1] - cam.position[1]) as f32,
         (p[2] - cam.position[2]) as f32,
     );
-    let view = glam::Mat4::from_cols_array(&cam.view);
-    let projection = glam::Mat4::from_cols_array(&cam.projection);
-    let clip = (projection * view) * rel.extend(1.0);
+    let clip = *vp * rel.extend(1.0);
     if clip.w <= cam.near {
         return None;
     }
@@ -524,6 +620,7 @@ fn draw_box(
     game: &Game<'_>,
     batch: &mut HudBatch,
     cam: &NativeCamera,
+    vp: &glam::Mat4,
     min: [f64; 3],
     max: [f64; 3],
     colour: u32,
@@ -537,10 +634,21 @@ fn draw_box(
             if i & 2 == 0 { min[1] } else { max[1] },
             if i & 4 == 0 { min[2] } else { max[2] },
         ];
-        match project(cam, p, w, h) {
+        match project(cam, vp, p, w, h) {
             Some(q) => *slot = q,
             None => return,
         }
+    }
+    // Fully off screen: skip the twelve quads.
+    let (mut min_x, mut max_x, mut min_y, mut max_y) = (f32::MAX, f32::MIN, f32::MAX, f32::MIN);
+    for q in &pts {
+        min_x = min_x.min(q[0]);
+        max_x = max_x.max(q[0]);
+        min_y = min_y.min(q[1]);
+        max_y = max_y.max(q[1]);
+    }
+    if max_x < 0.0 || min_x > w || max_y < 0.0 || min_y > h {
+        return;
     }
     let [a, r, g, b] = colour.to_be_bytes();
     let color = horizon_client::hud::rgba(r, g, b, a);
@@ -577,6 +685,7 @@ fn too_far(p: [f64; 3], cam: [f64; 3], maxd2: f64) -> bool {
 }
 
 fn draw_blocks(game: &Game<'_>, batch: &mut HudBatch, cam: &NativeCamera, cfg: &Config) {
+    let vp = view_proj(cam);
     let dist = cfg.dist;
     let generation = GEN.load(Ordering::Relaxed);
     let px = (cam.position[0] / 16.0).floor() as i32;
@@ -633,7 +742,13 @@ fn draw_blocks(game: &Game<'_>, batch: &mut HudBatch, cam: &NativeCamera, cfg: &
     let Some(c) = cache.as_ref() else {
         return;
     };
+    let maxd2 = (f64::from(dist) * 16.0).powi(2);
     for &(pos, class) in &c.blocks {
+        let dx = f64::from(pos[0]) + 0.5 - cam.position[0];
+        let dz = f64::from(pos[2]) + 0.5 - cam.position[2];
+        if dx * dx + dz * dz > maxd2 {
+            continue;
+        }
         let colour = cfg.block_colors[usize::from(class).min(4)];
         let min = [
             f64::from(pos[0]),
@@ -641,11 +756,12 @@ fn draw_blocks(game: &Game<'_>, batch: &mut HudBatch, cam: &NativeCamera, cfg: &
             f64::from(pos[2]),
         ];
         let max = [min[0] + 1.0, min[1] + 1.0, min[2] + 1.0];
-        draw_box(game, batch, cam, min, max, colour, cfg.width);
+        draw_box(game, batch, cam, &vp, min, max, colour, cfg.width);
     }
 }
 
 fn draw_entities(game: &Game<'_>, batch: &mut HudBatch, cam: &NativeCamera, cfg: &Config) {
+    let vp = view_proj(cam);
     let dist = cfg.dist;
     let maxd2 = (f64::from(dist) * 16.0).powi(2);
     let t = f64::from(cam.partial_tick);
@@ -661,7 +777,7 @@ fn draw_entities(game: &Game<'_>, batch: &mut HudBatch, cam: &NativeCamera, cfg:
             }
             let min = [p[0] - 0.15, p[1], p[2] - 0.15];
             let max = [p[0] + 0.15, p[1] + 0.3, p[2] + 0.15];
-            draw_box(game, batch, cam, min, max, cfg.nonliving_colors[4], cfg.width);
+            draw_box(game, batch, cam, &vp, min, max, cfg.nonliving_colors[4], cfg.width);
         }
     }
     // Explosives: primed TNT.
@@ -676,7 +792,7 @@ fn draw_entities(game: &Game<'_>, batch: &mut HudBatch, cam: &NativeCamera, cfg:
             let half = 0.49;
             let min = [p[0] - half, p[1], p[2] - half];
             let max = [p[0] + half, p[1] + 0.98, p[2] + half];
-            draw_box(game, batch, cam, min, max, cfg.nonliving_colors[3], cfg.width);
+            draw_box(game, batch, cam, &vp, min, max, cfg.nonliving_colors[3], cfg.width);
         }
     }
     // Vehicles: boats and minecarts.
@@ -691,7 +807,7 @@ fn draw_entities(game: &Game<'_>, batch: &mut HudBatch, cam: &NativeCamera, cfg:
                 }
                 let min = [p[0] - 0.7, p[1], p[2] - 0.7];
                 let max = [p[0] + 0.7, p[1] + 0.6, p[2] + 0.7];
-                draw_box(game, batch, cam, min, max, cfg.nonliving_colors[2], cfg.width);
+                draw_box(game, batch, cam, &vp, min, max, cfg.nonliving_colors[2], cfg.width);
             }
         }
         {
@@ -704,7 +820,7 @@ fn draw_entities(game: &Game<'_>, batch: &mut HudBatch, cam: &NativeCamera, cfg:
                 }
                 let min = [p[0] - 0.49, p[1], p[2] - 0.49];
                 let max = [p[0] + 0.49, p[1] + 0.7, p[2] + 0.49];
-                draw_box(game, batch, cam, min, max, cfg.nonliving_colors[2], cfg.width);
+                draw_box(game, batch, cam, &vp, min, max, cfg.nonliving_colors[2], cfg.width);
             }
         }
     }
@@ -712,13 +828,23 @@ fn draw_entities(game: &Game<'_>, batch: &mut HudBatch, cam: &NativeCamera, cfg:
     if cfg.nonliving[5] {
         for frame in &game.item_frames {
             let p = frame.pos;
+            if too_far([p[0] as f64, p[1] as f64, p[2] as f64], cams, maxd2) {
+                continue;
+            }
             let min = [p[0] as f64, p[1] as f64, p[2] as f64];
             let max = [min[0] + 1.0, min[1] + 1.0, min[2] + 1.0];
-            draw_box(game, batch, cam, min, max, cfg.nonliving_colors[5], cfg.width);
+            draw_box(game, batch, cam, &vp, min, max, cfg.nonliving_colors[5], cfg.width);
         }
         for painting in &game.paintings {
             let (min, max) = painting.bounds();
-            draw_box(game, batch, cam, min, max, cfg.nonliving_colors[5], cfg.width);
+            if too_far(
+                [(min[0] + max[0]) * 0.5, (min[1] + max[1]) * 0.5, (min[2] + max[2]) * 0.5],
+                cams,
+                maxd2,
+            ) {
+                continue;
+            }
+            draw_box(game, batch, cam, &vp, min, max, cfg.nonliving_colors[5], cfg.width);
         }
         for falling in game.falling.iter() {
             let from = [falling.previous.x, falling.previous.y, falling.previous.z];
@@ -729,7 +855,7 @@ fn draw_entities(game: &Game<'_>, batch: &mut HudBatch, cam: &NativeCamera, cfg:
             }
             let min = [p[0] - 0.49, p[1], p[2] - 0.49];
             let max = [p[0] + 0.49, p[1] + 0.98, p[2] + 0.49];
-            draw_box(game, batch, cam, min, max, cfg.nonliving_colors[5], cfg.width);
+            draw_box(game, batch, cam, &vp, min, max, cfg.nonliving_colors[5], cfg.width);
         }
     }
 }
@@ -737,38 +863,28 @@ fn draw_entities(game: &Game<'_>, batch: &mut HudBatch, cam: &NativeCamera, cfg:
 /// The silhouette colour the engine's glowing pass gives a mob hawkeye's entity ESP
 /// covers (`glowing.rs`'s `mob_outline` asks this before the team colour).
 pub fn glow_colour(game: &Game<'_>, mob: &Mob) -> Option<u32> {
-    if !ENTITY_ON.load(Ordering::Relaxed) || !game.native_on(ID) {
+    if !ENTITY_ON.load(Ordering::Relaxed) || !MOD_ON.load(Ordering::Relaxed) {
         return None;
     }
-    let cfg = config(game);
-    if !cfg.entity_on || mob.removed || mob.death_time > 0 {
+    if mob.removed || mob.death_time > 0 {
         return None;
     }
-    let id = mob.kind.id.as_str();
-    let class = living_class(id, &mob.kind.category);
-    // The player is the one living category with a switch of its own
-    // (`cat.player`); the others go by their per-type switches, which the
-    // list's category rows turn all on or all off.
-    let category_on = class != 0 || cfg.living[0];
-    (category_on && !cfg.mob_off.contains(id)).then(|| cfg.living_colors[class])
+    mob_colour(game, mob)
 }
 
 /// The outline colour of a non-living entity the entity ESP covers, for the engine's
 /// glowing pass (`glowing.rs`'s `entity_glowing` and the item/arrow outline colour):
 /// dropped items and projectiles, which the engine can outline like the mobs.
-pub fn nonliving_colour(game: &Game<'_>, id: u32) -> Option<u32> {
-    if id == 0 || !ENTITY_ON.load(Ordering::Relaxed) || !game.native_on(ID) {
+pub fn nonliving_colour(_game: &Game<'_>, id: u32) -> Option<u32> {
+    if id == 0 || !ENTITY_ON.load(Ordering::Relaxed) || !MOD_ON.load(Ordering::Relaxed) {
         return None;
     }
-    let cfg = config(game);
-    if !cfg.entity_on {
-        return None;
+    let mask = NONLIVING_MASK.load(Ordering::Relaxed);
+    if mask & 1 != 0 && id_set_contains(&DROPPED_IDS, id) {
+        return Some(ITEM_COLOUR.load(Ordering::Relaxed));
     }
-    if cfg.nonliving[0] && game.dropped.iter().any(|i| i.id == id) {
-        return Some(cfg.nonliving_colors[0]);
-    }
-    if cfg.nonliving[1] && game.creatures.projectiles.iter().any(|p| p.id == id) {
-        return Some(cfg.nonliving_colors[1]);
+    if mask & 2 != 0 && id_set_contains(&PROJECTILE_IDS, id) {
+        return Some(PROJECTILE_COLOUR.load(Ordering::Relaxed));
     }
     None
 }
@@ -776,24 +892,41 @@ pub fn nonliving_colour(game: &Game<'_>, id: u32) -> Option<u32> {
 /// Once a tick. The outlines themselves are decided every frame (`glow_colour`,
 /// asked by `glowing.rs`); this only repairs what older builds left behind.
 pub fn tick(game: &mut Game<'_>) {
-    // Keeps the config (and its ENTITY_ON mirror) fresh even while the HUD,
+    let on = game.native_on(ID);
+    MOD_ON.store(on, Ordering::Relaxed);
+    if !on {
+        return;
+    }
+    // Keeps the config and its atomic mirrors fresh even while the HUD,
     // which asks for it every frame, is hidden.
     let _ = config(game);
     // Up to v80 the ESP marked every mob it covered by setting `Mob::glowing`.
-    // That field is saved with the entity (`Glowing` NBT) and sent in its
-    // metadata, so those mobs came back glowing — a white outline in the team
-    // colour — even with every ESP switch off. A glow from the effect is real
-    // (`has_effect`); any other flag is ours to clear.
-    for mob in game.mobs.iter_mut() {
-        if mob.glowing && !mob.has_effect("minecraft:glowing") {
-            mob.glowing = false;
+    // That field is saved with the entity (`Glowing` NBT), so those mobs came
+    // back glowing when their chunk loads. Only chunks that just entered do
+    // this; a glow from the effect is real (`has_effect`).
+    let membership = game.world.chunks.membership_revision();
+    if CLEAN_MEMBERSHIP.load(Ordering::Relaxed) != membership {
+        for mob in game.mobs.iter_mut() {
+            if mob.glowing && !mob.has_effect("minecraft:glowing") {
+                mob.glowing = false;
+            }
         }
+        CLEAN_MEMBERSHIP.store(membership, Ordering::Relaxed);
+    }
+    if ENTITY_ON.load(Ordering::Relaxed) && NONLIVING_MASK.load(Ordering::Relaxed) != 0 {
+        refresh_entity_ids(game);
     }
 }
 
 /// Draws both ESPs for this frame's HUD layer.
 pub fn draw(game: &Game<'_>, batch: &mut HudBatch) {
-    if !game.native_on(ID) {
+    let on = game.native_on(ID);
+    MOD_ON.store(on, Ordering::Relaxed);
+    if !on {
+        return;
+    }
+    let cfg = config(game);
+    if !cfg.entity_on && !cfg.block_on {
         return;
     }
     let Some(cam) = game.native_camera() else {
@@ -802,7 +935,6 @@ pub fn draw(game: &Game<'_>, batch: &mut HudBatch) {
     if batch.width <= 0.0 || batch.height <= 0.0 {
         return;
     }
-    let cfg = config(game);
     if cfg.block_on {
         draw_blocks(game, batch, &cam, &cfg);
     }
