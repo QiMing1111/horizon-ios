@@ -15,7 +15,7 @@ use horizon_client::mod_api::NativeCamera;
 use horizon_world::registry::BlockStateId;
 use std::collections::HashMap;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 pub const ID: &str = "hawkeye";
 pub const NAME: &str = "鹰眼";
@@ -266,6 +266,10 @@ struct Config {
 }
 
 static CONFIG: Mutex<Option<(u64, std::sync::Arc<Config>)>> = Mutex::new(None);
+/// A mirror of `Config::entity_on` for the outline callbacks: the engine asks
+/// `glow_colour` / `nonliving_colour` for every entity every frame, and with
+/// the ESP off they must not lock the config or hash the mod list each time.
+static ENTITY_ON: AtomicBool = AtomicBool::new(false);
 
 fn config(game: &Game<'_>) -> std::sync::Arc<Config> {
     let generation = GEN.load(Ordering::Relaxed);
@@ -278,6 +282,7 @@ fn config(game: &Game<'_>) -> std::sync::Arc<Config> {
         }
     }
     let cfg = std::sync::Arc::new(load_config(game));
+    ENTITY_ON.store(cfg.entity_on, Ordering::Relaxed);
     // The glowing outline takes its width from the same setting, so mobs and
     // the wireframes stay the same thickness at every step.
     horizon_client::gfx::set_entity_outline_width(cfg.width);
@@ -732,7 +737,7 @@ fn draw_entities(game: &Game<'_>, batch: &mut HudBatch, cam: &NativeCamera, cfg:
 /// The silhouette colour the engine's glowing pass gives a mob hawkeye's entity ESP
 /// covers (`glowing.rs`'s `mob_outline` asks this before the team colour).
 pub fn glow_colour(game: &Game<'_>, mob: &Mob) -> Option<u32> {
-    if !game.native_on(ID) {
+    if !ENTITY_ON.load(Ordering::Relaxed) || !game.native_on(ID) {
         return None;
     }
     let cfg = config(game);
@@ -752,7 +757,7 @@ pub fn glow_colour(game: &Game<'_>, mob: &Mob) -> Option<u32> {
 /// glowing pass (`glowing.rs`'s `entity_glowing` and the item/arrow outline colour):
 /// dropped items and projectiles, which the engine can outline like the mobs.
 pub fn nonliving_colour(game: &Game<'_>, id: u32) -> Option<u32> {
-    if id == 0 || !game.native_on(ID) {
+    if id == 0 || !ENTITY_ON.load(Ordering::Relaxed) || !game.native_on(ID) {
         return None;
     }
     let cfg = config(game);
@@ -771,6 +776,9 @@ pub fn nonliving_colour(game: &Game<'_>, id: u32) -> Option<u32> {
 /// Once a tick. The outlines themselves are decided every frame (`glow_colour`,
 /// asked by `glowing.rs`); this only repairs what older builds left behind.
 pub fn tick(game: &mut Game<'_>) {
+    // Keeps the config (and its ENTITY_ON mirror) fresh even while the HUD,
+    // which asks for it every frame, is hidden.
+    let _ = config(game);
     // Up to v80 the ESP marked every mob it covered by setting `Mob::glowing`.
     // That field is saved with the entity (`Glowing` NBT) and sent in its
     // metadata, so those mobs came back glowing — a white outline in the team
