@@ -146,7 +146,7 @@ unsafe extern "C" fn api_target_info(
     };
     let out = unsafe { &mut *out };
     unsafe { std::ptr::write_bytes(out, 0, 1) };
-    i32::from(fill_target(game, out))
+    if fill_target(game, out) { 1 } else { 0 }
 }
 
 unsafe extern "C" fn api_screen_size(

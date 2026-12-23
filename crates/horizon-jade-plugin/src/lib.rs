@@ -17,7 +17,7 @@ fn jump_height(x: f64) -> f64 {
     -0.1817584952 * x * x * x + 3.689713992 * x * x + 2.128599134 * x - 0.343930367
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn horizon_plugin_init(api: *const HorizonApi) -> i32 {
     if api.is_null() {
         return 1;
@@ -29,7 +29,7 @@ pub unsafe extern "C" fn horizon_plugin_init(api: *const HorizonApi) -> i32 {
     0
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn horizon_plugin_draw(frame: *mut c_void) {
     let api = API.load(Ordering::Relaxed);
     if api.is_null() || frame.is_null() {
@@ -37,7 +37,7 @@ pub unsafe extern "C" fn horizon_plugin_draw(frame: *mut c_void) {
     }
     let api = &*api;
     let mut info: HorizonTargetInfo = std::mem::zeroed();
-    if (api.target_info)(frame, &mut info) == 0 || info.present == 0 {
+    if (api.target_info)(frame as *const c_void, &mut info) == 0 || info.present == 0 {
         return;
     }
 
@@ -74,14 +74,14 @@ pub unsafe extern "C" fn horizon_plugin_draw(frame: *mut c_void) {
     }
 
     let (mut width, mut height) = (0.0f32, 0.0f32);
-    (api.screen_size)(frame, &mut width, &mut height);
+    (api.screen_size)(frame as *const c_void, &mut width, &mut height);
     let cstrings: Vec<CString> = rows
         .iter()
         .map(|(line, _)| CString::new(line.as_str()).unwrap_or_else(|_| CString::new("").unwrap()))
         .collect();
     let mut text_width = 0.0f32;
     for c in &cstrings {
-        text_width = text_width.max((api.text_width)(frame, c.as_ptr() as *const c_char));
+        text_width = text_width.max((api.text_width)(frame as *const c_void, c.as_ptr() as *const c_char));
     }
     let pad = 4.0f32;
     let line_height = 9.0f32;

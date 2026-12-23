@@ -24,6 +24,13 @@ printf 'APPL????' > "$app/PkgInfo"
 cp "$root/LICENSE" "$root/THIRD_PARTY_NOTICES.md" "$app/"
 # The native mods built in: each one's version, license and source.
 if [ -f "$root/NATIVE_MODS.md" ]; then cp "$root/NATIVE_MODS.md" "$app/"; fi
+# The injected plugin dylib, bundled once so the first install has Jade too.
+# Later plugins are injected by the signing tool into Frameworks/.
+(cd "$root" && cargo build --release --target aarch64-apple-ios -p horizon-jade-plugin)
+target_dir="${CARGO_TARGET_DIR:-$root/target}"
+mkdir -p "$app/Frameworks"
+cp "$target_dir/aarch64-apple-ios/release/libhorizon_jade_plugin.dylib" "$app/Frameworks/HorizonPlugin-Jade.dylib"
+codesign --force --sign - --timestamp=none "$app/Frameworks/HorizonPlugin-Jade.dylib" || true
 icon="$root/packaging/icons/hicolor/512x512/apps/horizon.png"
 sips -z 120 120 "$icon" --out "$app/AppIcon60x60@2x.png" >/dev/null
 sips -z 180 180 "$icon" --out "$app/AppIcon60x60@3x.png" >/dev/null
