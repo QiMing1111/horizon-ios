@@ -65,7 +65,7 @@ fn effect_name(id: &str) -> String {
     horizon_client::lang::get_or(&format!("effect.minecraft.{path}"), path)
 }
 
-fn target_mob(game: &Game<'static>) -> Option<&horizon_client::mobs::Mob> {
+fn target_mob<'a>(game: &'a Game<'static>) -> Option<&'a horizon_client::mobs::Mob> {
     if game.player.is_none() {
         return None;
     }
