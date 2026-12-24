@@ -1,5 +1,5 @@
 # Unofficial iOS build of the game: an unsigned .ipa to sideload (docs/ios.md).
-# It holds no Minecraft file; the player adds their own prepared resources afterwards.
+# It holds no Minecraft file: the player adds their own prepared resources afterwards.
 name: iOS
 
 on:
@@ -11,11 +11,7 @@ on:
     inputs:
       runner:
         description: "The Mac to build on (macos-15, macos-14, macos-26, macos-15-intel): another one when GitHub has none of one kind free"
-        default: macos-15-intel
-
-concurrency:
-  group: ios-${{ github.ref }}
-  cancel-in-progress: true
+        default: macos-15
 
 permissions:
   contents: write
@@ -31,7 +27,7 @@ jobs:
     # Runner of type hosted") on 2026-11-12; the Apple Silicon ones had sat queued on 2026-11-10.
     # The iOS SDK cross-compiles to arm64 phones from any of them: a manual run can pick another
     # (`runner`), as D:/Horizon-iOS/tools/ios-build-retry.sh does when one is dropped.
-    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
+    runs-on: ${{ inputs.runner || 'macos-15' }}
     timeout-minutes: 240
     steps:
       - uses: actions/checkout@v4
@@ -101,10 +97,19 @@ jobs:
         run: |
           export HORIZON_IOS_VERSION="$(date -u +%Y.%-m.%-d)"
           bash packaging/ios/package.sh target/aarch64-apple-ios/release/horizon-client dist/Horizon-unsigned.ipa
+      - name: Expose Jade plugin dylib
+        run: |
+          cp target/aarch64-apple-ios/release/libhorizon_jade_plugin.dylib dist/HorizonPlugin-Jade.dylib
+          ls -lh dist/HorizonPlugin-Jade.dylib
       - uses: actions/upload-artifact@v4
         with:
           name: Horizon-ios-unsigned
           path: dist/Horizon-unsigned.ipa
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HorizonPlugin-Jade
+          path: dist/HorizonPlugin-Jade.dylib
           if-no-files-found: error
       - name: Publish release asset
         uses: softprops/action-gh-release@v2
@@ -112,5 +117,7 @@ jobs:
           tag_name: keymouse-v${{ github.run_number }}
           name: Keymouse build ${{ github.run_number }}
           body: Unsigned iOS build with the key-mouse touch preset.
-          files: dist/Horizon-unsigned.ipa
+          files: |
+            dist/Horizon-unsigned.ipa
+            dist/HorizonPlugin-Jade.dylib
           token: ${{ secrets.GITHUB_TOKEN }}
