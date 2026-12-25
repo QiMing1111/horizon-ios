@@ -805,20 +805,20 @@ impl Ticker<'_, '_, '_, '_> {
         let v = self.p.velocity;
         self.p.velocity = Vec3::new(v.x + 0.0, v.y + y, v.z + 0.0);
     }
-    /// `Projectile.checkLeftOwner`: out of the owner's box once the arrow's
-    /// box, swept by its motion and grown by 1, no longer touches it.
+    /// `Projectile.checkLeftOwner`: out of the owner's box (and its mount's,
+    /// the vehicle tree) once the arrow's box, swept by its motion and grown
+    /// by 1, no longer touches them.
     fn check_left_owner(&mut self, targets: &[(Who, Aabb)]) {
         if self.p.left_owner {
             return;
         }
-        let owner = targets
-            .iter()
-            .find(|(who, _)| Some(*who) == self.p.owner)
-            .map(|(_, b)| *b);
         let swept = bounds(self.p.position)
             .expand_towards(self.p.velocity)
             .inflate(Vec3::new(1.0, 1.0, 1.0));
-        self.p.left_owner = owner.is_none_or(|b| !swept.intersects(b));
+        let (owner, vehicle) = (self.p.owner, self.p.owner_vehicle);
+        self.p.left_owner = !targets.iter().any(|(who, b)| {
+            (Some(*who) == owner || Some(*who) == vehicle) && swept.intersects(*b)
+        });
     }
     /// `AbstractArrow.shouldFall`.
     fn should_fall(&self) -> bool {
@@ -863,7 +863,8 @@ impl Ticker<'_, '_, '_, '_> {
         // ThrownTrident.findHitEntity: none once it has dealt damage.
         let targets = if self.st.dealt_damage { &[] } else { targets };
         for (who, b) in targets {
-            if Some(*who) == self.p.owner && !self.p.left_owner || !b.intersects(area) {
+            let owner = Some(*who) == self.p.owner || Some(*who) == self.p.owner_vehicle;
+            if owner && !self.p.left_owner || !b.intersects(area) {
                 continue;
             }
             // canHitEntity: not an entity a piercing arrow has gone through.

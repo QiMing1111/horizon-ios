@@ -207,6 +207,10 @@ pub struct Projectile {
     pub id: u32,
     pub kind: ProjectileKind,
     pub owner: Option<Who>,
+    /// The mount the shooter rode when it was shot: not a target until the
+    /// projectile has left its box (`Projectile.checkLeftOwner` over the
+    /// owner's vehicle tree).
+    pub owner_vehicle: Option<Who>,
     /// `Projectile.owner`'s UUID, kept while the owner is away (a guest who
     /// left, a mob not loaded): what its save writes as `Owner`.
     pub owner_uuid: Option<[i32; 4]>,
@@ -396,6 +400,7 @@ impl Projectile {
             id: 0,
             kind,
             owner,
+            owner_vehicle: None,
             owner_uuid: None,
             guest: None,
             position,

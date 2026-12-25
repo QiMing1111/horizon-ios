@@ -52,6 +52,12 @@ impl Game<'_> {
             .riding
             .and_then(|v| self.mobs.iter().position(|m| m.id == v))
         {
+            // A guest's mount (a horse its client drives): the guest's known
+            // movement is the vehicle move the server just took, since the
+            // mob tick already ran this tick and zeroed `position - previous`.
+            if self.lan_acting.is_some() && self.known_movement != Vec3::ZERO {
+                return self.known_movement;
+            }
             return self.mob_speed(i).scale(1.0 / 20.0);
         }
         if self.lan_acting.is_some() {

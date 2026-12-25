@@ -9013,6 +9013,12 @@ impl Game<'_> {
     /// Keys with a multiplayer meaning; returns true when consumed.
     pub(super) fn remote_key(&mut self, key: KeyCode) -> Result<bool> {
         if self.screen != Screen::Playing {
+            // The recipe book is a page of its own inside the container screen:
+            // Escape closes the book first, and only a screen without one closes.
+            if key == KeyCode::Escape && self.screen == Screen::Inventory && self.recipe_book_escape()
+            {
+                return Ok(true);
+            }
             if (key == KeyCode::KeyE || key == KeyCode::Escape) && self.screen == Screen::Inventory
             {
                 self.remote_close_container();

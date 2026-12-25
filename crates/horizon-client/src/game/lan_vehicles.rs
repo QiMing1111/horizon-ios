@@ -502,6 +502,11 @@ impl Game<'_> {
         g.vehicle_floating =
             wanted.y >= -0.03125 && !rested && !allow_flight && !no_gravity && no_blocks;
         g.vehicle_gravity = gravity;
+        // `ServerPlayer.getKnownSpeed`: for a vehicle the client drives, the
+        // move it sent is the vehicle's known movement. Kept for the tick's
+        // spear charge and bow shot (the mob's own tick has already run and
+        // folded the new position into `previous`).
+        g.known_movement = [target.x - old.x, target.y - old.y, target.z - old.z];
         if let Some(i) = mount {
             // absSnapTo: where and how its rider's client turned it; the
             // rider sits on it from its own ride tick.

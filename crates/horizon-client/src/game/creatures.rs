@@ -1843,6 +1843,11 @@ impl Game<'_> {
                 None => None,
             };
         }
+        // `Projectile.getOwner`'s vehicle tree: a shot from the saddle does not
+        // strike the shooter's own mount while it leaves its box.
+        if p.owner == Some(Who::Player) && p.owner_vehicle.is_none() {
+            p.owner_vehicle = self.riding.map(Who::Mob);
+        }
         let player = (p.owner == Some(Who::Player))
             .then(|| horizon_client::lan::playerdata::ints_uuid(self.acting_player_uuid()));
         let name = if player.is_some() {
