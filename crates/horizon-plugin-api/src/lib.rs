@@ -56,3 +56,10 @@ pub struct HorizonApi {
         shadow: bool,
     ),
 }
+
+/// Optional text exports of a plugin dylib, read when it is loaded for its row in
+/// Options > Mods: `extern "C" fn() -> *const c_char` (UTF-8, or null/empty for none).
+/// `horizon_plugin_name`, `horizon_plugin_version` and `horizon_plugin_description`.
+pub const HORIZON_PLUGIN_NAME: &str = "horizon_plugin_name";
+pub const HORIZON_PLUGIN_VERSION: &str = "horizon_plugin_version";
+pub const HORIZON_PLUGIN_DESCRIPTION: &str = "horizon_plugin_description";

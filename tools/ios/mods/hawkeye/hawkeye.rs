@@ -1043,7 +1043,7 @@ pub fn settings(game: &Game<'_>) -> Vec<String> {
             ];
             for id in ids.iter().skip(lp * PAGE_SIZE).take(PAGE_SIZE) {
                 let on = flag(game, &format!("mob.{id}"), true);
-                out.push(format!("[{}] {id}", onoff(on)));
+                out.push(format!("[{}] {}", onoff(on), mob_label(id)));
             }
             out
         }
@@ -1058,7 +1058,7 @@ pub fn settings(game: &Game<'_>) -> Vec<String> {
             ];
             for name in names.iter().skip(lp * PAGE_SIZE).take(PAGE_SIZE) {
                 let on = flag(game, &format!("blk.{name}"), true);
-                out.push(format!("[{}] {name}", onoff(on)));
+                out.push(format!("[{}] {}", onoff(on), block_label(name)));
             }
             out
         }
@@ -1280,18 +1280,21 @@ fn total_height(rows: &[Row]) -> f32 {
 
 fn mob_label(id: &str) -> String {
     let bare = id.strip_prefix("minecraft:").unwrap_or(id);
-    match crate::game::hawkeye_names::entity_zh(bare) {
-        Some(name) => name.to_owned(),
-        None => bare.to_owned(),
+    if let Some(name) = crate::game::hawkeye_names::entity_zh(bare) {
+        return name.to_owned();
     }
+    // Not in the built-in zh_cn table: the game's own language file (official names).
+    let fallback = bare.replace('_', " ");
+    horizon_client::lang::get_or(&format!("entity.minecraft.{bare}"), &fallback)
 }
 
 fn block_label(name: &str) -> String {
     let bare = name.strip_prefix("minecraft:").unwrap_or(name);
-    match crate::game::hawkeye_names::block_zh(bare) {
-        Some(name) => name.to_owned(),
-        None => bare.replace('_', " "),
+    if let Some(name) = crate::game::hawkeye_names::block_zh(bare) {
+        return name.to_owned();
     }
+    let fallback = bare.replace('_', " ");
+    horizon_client::lang::get_or(&format!("block.minecraft.{bare}"), &fallback)
 }
 
 /// The category after the five living ones in the entity list: the player

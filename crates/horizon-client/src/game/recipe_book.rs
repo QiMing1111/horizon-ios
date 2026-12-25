@@ -823,6 +823,26 @@ impl Game<'_> {
             ),
         );
     }
+    /// Escape over an open recipe book: the book is a page of its own inside the
+    /// container screen, so it closes first (`RecipeBookComponent.setVisible(false)`
+    /// and the setting the server needs) and the container stays open. True when the
+    /// key was the book's.
+    pub(super) fn recipe_book_escape(&mut self) -> bool {
+        let Some(book) = self.active_book() else {
+            return false;
+        };
+        if !self.book_open(book) {
+            return false;
+        }
+        self.level.recipe_book.open[book.index()] = false;
+        self.send_book_settings(book);
+        self.recipe_ui.overlay = None;
+        self.recipe_ui.last_placed = None;
+        if let Some(search) = self.recipe_ui.search.as_mut() {
+            search.focused = false;
+        }
+        true
+    }
     pub(super) fn recipe_book_flags(&self) -> Option<(bool, bool)> {
         let book = self.active_book()?;
         Some((self.book_open(book), self.book_filtering(book)))

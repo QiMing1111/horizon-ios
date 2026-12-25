@@ -292,7 +292,7 @@ fn parse_buttons(value: &serde_json::Value) -> Vec<Placed> {
                         aspect: b.get("aspect").and_then(serde_json::Value::as_f64).map_or(1.0, |v| (v as f32).clamp(0.15, 8.0)),
                         menu: b.get("menu").and_then(serde_json::Value::as_bool).unwrap_or(false),
                         label: b.get("label").and_then(serde_json::Value::as_str).map(|s| s.chars().take(32).collect()),
-                        opacity: b.get("opacity").and_then(serde_json::Value::as_f64).map_or(1.0, |v| (v as f32).clamp(0.0, 1.0)),
+                        opacity: b.get("opacity").and_then(serde_json::Value::as_f64).map_or(0.5, |v| (v as f32).clamp(0.0, 1.0)),
                         ingame: b.get("ingame").and_then(serde_json::Value::as_bool).unwrap_or(true),
                         keys,
                         toggleable: b.get("toggleable").and_then(serde_json::Value::as_bool).unwrap_or(false),
@@ -661,7 +661,7 @@ impl Layout {
                 .map_or("", |a| a.id),
             menu: false,
             ingame: true,
-            opacity: 1.0,
+            opacity: 0.5,
             keys: [None, None, None, None],
             toggleable: false,
             pass_through: false,
@@ -1913,14 +1913,14 @@ impl Game<'_> {
             let fill = if is_sel {
                 selected
             } else if b.bg != 0 {
-                with_alpha(b.bg, opacity * b.opacity)
+                with_alpha(b.bg, opacity * b.opacity * 0.5)
             } else {
-                rgba(255, 255, 255, fade((50.0 * b.opacity) as u8))
+                rgba(255, 255, 255, fade((25.0 * b.opacity) as u8))
             };
             if b.border > 0.0 {
                 let bw = b.border / s;
                 let bc = if b.border_color != 0 {
-                    with_alpha(b.border_color, opacity * b.opacity)
+                    with_alpha(b.border_color, opacity * b.opacity * 0.5)
                 } else {
                     rgba(0, 0, 0, fade(235))
                 };
@@ -1941,7 +1941,7 @@ impl Game<'_> {
                     rect[1] - 1.0,
                     rect[2] + 2.0,
                     rect[3] + 2.0,
-                    with_alpha(rgba(0, 0, 0, fade(235)), b.opacity),
+                    with_alpha(rgba(0, 0, 0, fade(235)), b.opacity * 0.5),
                 );
             }
             ed_rrect(batch, atlas, rect[0], rect[1], rect[2], rect[3], radius, fill);
@@ -2728,11 +2728,14 @@ impl Game<'_> {
                 }
                 let rect = key.rect.map(|v| v / s);
                 let [x, y, w, h] = rect;
-                let alpha = |c: u32| with_alpha(c, key.opacity);
+                // The slider dims the box's background only and to at most half of what
+                // the layout's own opacity allows: the label stays at its full strength,
+                // so it reads clearly over a fainter box.
+                let alpha = |c: u32| with_alpha(c, key.opacity * 0.5);
                 let radius = key.radius * w.min(h);
                 let held = self.touch.key_held(i);
                 let fill = if key.bg != 0 {
-                    with_alpha(key.bg, key.opacity * opacity)
+                    with_alpha(key.bg, key.opacity * opacity * 0.5)
                 } else {
                     let colour = if held { down } else { idle };
                     alpha(colour)
@@ -2740,7 +2743,7 @@ impl Game<'_> {
                 if key.border > 0.0 {
                     let bw = key.border / s;
                     let bc = if key.border_color != 0 {
-                        with_alpha(key.border_color, key.opacity * opacity)
+                        with_alpha(key.border_color, key.opacity * opacity * 0.5)
                     } else {
                         alpha(edge)
                     };
@@ -2758,7 +2761,7 @@ impl Game<'_> {
                     batch.fill(atlas, x - 1.0, y - 1.0, w + 2.0, h + 2.0, alpha(edge));
                 }
                 ed_rrect(batch, atlas, x, y, w, h, radius, fill);
-                ed_label(batch, atlas, rect, &key.label, alpha(ink));
+                ed_label(batch, atlas, rect, &key.label, ink);
             }
             if world && let Some((base, knob)) = self.touch.stick() {
                 let r = layout.stick_radius / s;

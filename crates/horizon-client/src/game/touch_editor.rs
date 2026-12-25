@@ -519,7 +519,7 @@ fn new_button(action: usize) -> Placed {
         aspect: 1.0,
         menu: matches!(ACTIONS[action].key, Key::Wheel(_)),
         label: None,
-        opacity: 1.0,
+        opacity: 0.5,
         ingame: true,
         keys: [None, None, None, None],
         toggleable: false,

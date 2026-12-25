@@ -108,3 +108,19 @@ pub unsafe extern "C" fn horizon_plugin_draw(frame: *mut c_void) {
         );
     }
 }
+
+// Options > Mods reads these when the dylib is loaded (optional).
+#[unsafe(no_mangle)]
+pub extern "C" fn horizon_plugin_name() -> *const c_char {
+    c"Jade".as_ptr()
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn horizon_plugin_version() -> *const c_char {
+    c"0.1.0".as_ptr()
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn horizon_plugin_description() -> *const c_char {
+    c"目标实体面板：名字、血量、护甲、效果、坐骑速度与跳跃、产蛋冷却".as_ptr()
+}

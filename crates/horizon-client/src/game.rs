@@ -16534,7 +16534,9 @@ impl Game<'_> {
             return Ok(());
         }
         match key {
-            KeyCode::Escape => match self.screen {
+            KeyCode::Escape => {
+                let screen = self.screen;
+                match screen {
                 Screen::Options => self.options_key(KeyCode::Escape, None)?,
                 Screen::Playing => {
                     self.pause_focus = None;
@@ -16548,6 +16550,9 @@ impl Game<'_> {
                     self.screen = Screen::Playing;
                     self.capture(true);
                 }
+                // The recipe book is a page of its own inside the container screen: Escape
+                // closes the book first, and only a screen without one closes as before.
+                Screen::Inventory if self.recipe_book_escape() => {}
                 Screen::Paused | Screen::Inventory => {
                     self.close_container();
                     self.pause_focus = None;
@@ -16576,7 +16581,8 @@ impl Game<'_> {
                 Screen::Win => self.close_win_screen()?,
                 Screen::DebugOptions => self.close_debug_options(),
                 Screen::Mod => self.close_mod_screen(),
-            },
+                }
+            }
             // `checkHotbarKeyPressed`: the keys the controls bind to the off
             // hand and the hotbar slots, so a rebound key swaps instead of
             // reaching the screen. The list below keeps Q and the defaults.
@@ -17517,8 +17523,11 @@ impl Game<'_> {
             && let Some(text) = key_event.text.as_deref()
         {
             let text: String = text.chars().filter(|c| !c.is_control()).collect();
-            if !text.is_empty() && self.text_field_focused() && self.types_text() {
-                let _ = self.type_chars_into_screen(&text);
+            if !text.is_empty() {
+                // As a key's own characters: ScreenEvent.CharacterTyped.Pre first (the
+                // iOS keyboard types with no key code, so a native mod screen's text box
+                // hears its characters only through the hook), then the game's text box.
+                self.screen_chars_typed(Some(&text));
             }
             return;
         }

@@ -22,6 +22,8 @@ thread_local! {
 struct Host {
     _libs: Vec<*mut c_void>,
     draws: Vec<HorizonPluginDraw>,
+    /// The rows Options > Mods shows for these plugins.
+    mods: Vec<horizon_client::mod_api::NativeMod>,
 }
 
 struct FrameCtx {
@@ -238,6 +240,7 @@ fn load_host() -> Host {
     let mut host = Host {
         _libs: Vec::new(),
         draws: Vec::new(),
+        mods: Vec::new(),
     };
     let mut paths = Vec::new();
     for dir in plugin_dirs() {
@@ -286,18 +289,76 @@ fn load_host() -> Host {
         }
         host._libs.push(handle);
         host.draws.push(draw);
+        // The plugin's name, version and description are optional exports; without them the
+        // row still shows, named after its file.
+        let file_id = path
+            .file_stem()
+            .and_then(|n| n.to_str())
+            .unwrap_or("")
+            .trim_start_matches(HORIZON_PLUGIN_PREFIX)
+            .to_ascii_lowercase();
+        let name = plugin_text(handle, b"horizon_plugin_name\0").unwrap_or_else(|| file_id.clone());
+        let version = plugin_text(handle, b"horizon_plugin_version\0").unwrap_or_default();
+        let description = plugin_text(handle, b"horizon_plugin_description\0").unwrap_or_default();
+        let title = if version.is_empty() {
+            name
+        } else {
+            format!("{name} {version}")
+        };
+        host.mods.push(horizon_client::mod_api::NativeMod {
+            id: file_id,
+            title,
+            description,
+            keys: Vec::new(),
+        });
     }
     host
 }
 
-/// Called once per frame while the crosshair HUD layer is drawn.
-pub fn draw(game: &Game<'_>, batch: &mut HudBatch) {
+/// A plugin's optional text export (`horizon_plugin_name` and the like): `None` when the
+/// plugin does not export it or exports an empty string.
+fn plugin_text(handle: *mut c_void, name: &[u8]) -> Option<String> {
+    let sym = unsafe { libc::dlsym(handle, name.as_ptr() as *const c_char) };
+    if sym.is_null() {
+        return None;
+    }
+    let fun: unsafe extern "C" fn() -> *const c_char = unsafe { std::mem::transmute(sym) };
+    let text = unsafe { fun() };
+    if text.is_null() {
+        return None;
+    }
+    let value = unsafe { CStr::from_ptr(text) }
+        .to_string_lossy()
+        .trim()
+        .to_owned();
+    (!value.is_empty()).then_some(value)
+}
+
+fn ensure_host() {
     HOST.with(|slot| {
         let mut slot = slot.borrow_mut();
         if slot.is_none() {
             *slot = Some(load_host());
         }
     });
+}
+
+/// The Options > Mods rows of the injected plugin dylibs (Jade and later plugins): the file
+/// name's id, then the name, version and description the plugin exports. Loads the plugins
+/// if the first frame has not yet, so the list has them on the title screen too.
+pub fn native_mods() -> Vec<horizon_client::mod_api::NativeMod> {
+    ensure_host();
+    HOST.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .map(|host| host.mods.clone())
+            .unwrap_or_default()
+    })
+}
+
+/// Called once per frame while the crosshair HUD layer is drawn.
+pub fn draw(game: &Game<'_>, batch: &mut HudBatch) {
+    ensure_host();
     HOST.with(|slot| {
         let slot = slot.borrow();
         let Some(host) = slot.as_ref() else {
