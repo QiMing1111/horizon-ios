@@ -2,7 +2,7 @@
 #![allow(non_camel_case_types)]
 use core::ffi::{c_char, c_void};
 
-pub const HORIZON_PLUGIN_API_VERSION: u32 = 1;
+pub const HORIZON_PLUGIN_API_VERSION: u32 = 2;
 pub const HORIZON_PLUGIN_PREFIX: &str = "HorizonPlugin-";
 
 #[repr(C)]
@@ -32,6 +32,8 @@ pub struct HorizonTargetInfo {
     pub movement_speed: f64,
     pub jump_strength: f64,
     pub egg_time: i32,
+    /// Breeding cooldown in ticks (`AgeableMob`'s positive age); 0 when ready.
+    pub breed_cooldown: i32,
     pub effect_count: u32,
     pub effects: [HorizonEffect; 8],
 }

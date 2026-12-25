@@ -60,6 +60,12 @@ pub unsafe extern "C" fn horizon_plugin_draw(frame: *mut c_void) {
     if info.is_chicken != 0 {
         rows.push((format!("产蛋冷却: {:.0}秒", info.egg_time.max(0) as f32 / 20.0), 0xFFFF_D080));
     }
+    if info.breed_cooldown > 0 {
+        rows.push((
+            format!("交配冷却: {:.0}秒", info.breed_cooldown as f32 / 20.0),
+            0xFFFF_D080,
+        ));
+    }
     for effect in &info.effects[..info.effect_count.min(8) as usize] {
         let seconds = effect.ticks.max(0) / 20;
         let level = if effect.amplifier > 0 {

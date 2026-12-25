@@ -105,6 +105,7 @@ fn fill_target(game: &Game<'static>, out: &mut HorizonTargetInfo) -> bool {
     out.movement_speed = mob.movement_speed();
     out.jump_strength = mob.attrs.jump_strength;
     out.egg_time = mob.extra.egg_time;
+    out.breed_cooldown = mob.extra.age.max(0);
     let mut count = 0usize;
     for (id, ticks, amplifier) in &mob.extra.effects {
         if count >= out.effects.len() {
